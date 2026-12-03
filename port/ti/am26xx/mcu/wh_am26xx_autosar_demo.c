@@ -203,6 +203,15 @@ int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client)
             }
         }
 #endif
+#ifdef WH_AM26XX_AUTOSAR_CLEAN
+        /* Build with WH_CLIENT_EXTRA_DEFINES=-DWH_AM26XX_AUTOSAR_CLEAN to reset
+         * the keyring to what the wolfHSM suite expects (the suite uses
+         * counter 1 itself): drops the secure counters before exporting */
+        for (i = 0; i < (int)Crypto_Config.numSecureCounters; i++) {
+            (void)wh_Client_CounterDestroy(
+                client, (whNvmId)Crypto_Config.secureCounterIds[i]);
+        }
+#endif
         /* the secure counters are NVM objects and stay: they must survive
          * the reset with their value */
         {
