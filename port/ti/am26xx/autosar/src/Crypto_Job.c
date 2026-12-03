@@ -38,6 +38,10 @@ static const Crypto_PrimFn gPrim[CRYPTO_SERVICE_COUNT] = {
     [CRYPTO_HASH]           = Crypto_Prim_Hash,
     [CRYPTO_MACGENERATE]    = Crypto_Prim_MacGenerate,
     [CRYPTO_MACVERIFY]      = Crypto_Prim_MacVerify,
+    [CRYPTO_ENCRYPT]        = Crypto_Prim_Encrypt,
+    [CRYPTO_DECRYPT]        = Crypto_Prim_Decrypt,
+    [CRYPTO_AEADENCRYPT]    = Crypto_Prim_AeadEncrypt,
+    [CRYPTO_AEADDECRYPT]    = Crypto_Prim_AeadDecrypt,
     [CRYPTO_RANDOMGENERATE] = Crypto_Prim_Random,
 };
 
@@ -68,6 +72,9 @@ void Crypto_Job_Reset(Crypto_ObjCtxType* ctx)
     Crypto_Wipe(&ctx->u, (uint32)sizeof(ctx->u));
     Crypto_Wipe(ctx->buf, (uint32)sizeof(ctx->buf));
     ctx->bufLen    = 0u;
+    ctx->aadLen    = 0u;
+    ctx->hsmKeyId  = 0u;
+    ctx->hashType  = 0u;
     ctx->wcKind    = CRYPTO_WCKIND_NONE;
     ctx->activeJob = NULL;
     ctx->busy      = FALSE;
@@ -143,6 +150,43 @@ static Std_ReturnType checkIo(const Crypto_JobType* job)
         case CRYPTO_SIGNATUREVERIFY:
             if ((mode & CRYPTO_MODE_FINISH) != 0u) {
                 if ((io->secondaryInputPtr == NULL) || (io->verifyPtr == NULL)) {
+                    Crypto_DetError(CRYPTO_SID_PROCESSJOB, CRYPTO_E_PARAM_POINTER);
+                    return E_NOT_OK;
+                }
+            }
+            break;
+        case CRYPTO_ENCRYPT:
+        case CRYPTO_DECRYPT:
+            /* SWS_Crypto_00071: input -> output on every UPDATE */
+            needOut = (boolean)((mode & CRYPTO_MODE_UPDATE) != 0u);
+            break;
+        case CRYPTO_AEADENCRYPT:
+        case CRYPTO_AEADDECRYPT:
+            /* plaintext/ciphertext, associated data (secondary input), tag
+             * (secondary output on encrypt, tertiary input on decrypt) */
+            if (((mode & (CRYPTO_MODE_START | CRYPTO_MODE_UPDATE)) != 0u) &&
+                (io->secondaryInputLength > 0u) &&
+                (io->secondaryInputPtr == NULL)) {
+                Crypto_DetError(CRYPTO_SID_PROCESSJOB, CRYPTO_E_PARAM_POINTER);
+                return E_NOT_OK;
+            }
+            if ((mode & CRYPTO_MODE_FINISH) != 0u) {
+                needOut = TRUE;
+                if (svc == CRYPTO_AEADENCRYPT) {
+                    if ((io->secondaryOutputPtr == NULL) ||
+                        (io->secondaryOutputLengthPtr == NULL)) {
+                        Crypto_DetError(CRYPTO_SID_PROCESSJOB,
+                                        CRYPTO_E_PARAM_POINTER);
+                        return E_NOT_OK;
+                    }
+                    if (*io->secondaryOutputLengthPtr == 0u) {
+                        Crypto_DetError(CRYPTO_SID_PROCESSJOB,
+                                        CRYPTO_E_PARAM_VALUE);
+                        return E_NOT_OK;
+                    }
+                }
+                else if ((io->tertiaryInputPtr == NULL) ||
+                         (io->verifyPtr == NULL)) {
                     Crypto_DetError(CRYPTO_SID_PROCESSJOB, CRYPTO_E_PARAM_POINTER);
                     return E_NOT_OK;
                 }

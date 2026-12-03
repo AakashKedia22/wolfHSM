@@ -71,7 +71,8 @@ typedef struct Crypto_ObjCtxType {
         Aes       aes;
     } u;
     uint8   buf[CRYPTO_WH_ONESHOT_MAX];
-    uint32  bufLen;
+    uint32  bufLen;   /* data bytes in buf (from the start) */
+    uint32  aadLen;   /* GCM: AAD bytes at the end of buf */
     whKeyId hsmKeyId;  /* wolfHSM key of the job (one-shot primitives) */
     uint8   hashType;  /* wolfCrypt hash type (HMAC) */
 } Crypto_ObjCtxType;
@@ -83,6 +84,12 @@ typedef Std_ReturnType (*Crypto_PrimFn)(Crypto_ObjCtxType*, Crypto_JobType*);
 /* Primitive entry points, one per service (src/Crypto_Prim_*.c) */
 Std_ReturnType Crypto_Prim_Random(Crypto_ObjCtxType* ctx, Crypto_JobType* job);
 Std_ReturnType Crypto_Prim_Hash(Crypto_ObjCtxType* ctx, Crypto_JobType* job);
+Std_ReturnType Crypto_Prim_Encrypt(Crypto_ObjCtxType* ctx, Crypto_JobType* job);
+Std_ReturnType Crypto_Prim_Decrypt(Crypto_ObjCtxType* ctx, Crypto_JobType* job);
+Std_ReturnType Crypto_Prim_AeadEncrypt(Crypto_ObjCtxType* ctx,
+                                       Crypto_JobType*    job);
+Std_ReturnType Crypto_Prim_AeadDecrypt(Crypto_ObjCtxType* ctx,
+                                       Crypto_JobType*    job);
 Std_ReturnType Crypto_Prim_MacGenerate(Crypto_ObjCtxType* ctx,
                                        Crypto_JobType*    job);
 Std_ReturnType Crypto_Prim_MacVerify(Crypto_ObjCtxType* ctx,

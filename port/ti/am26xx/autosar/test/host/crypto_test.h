@@ -161,5 +161,14 @@ void test_hmac_oversize(void);
 void test_mac_verify(void);
 void test_cancel_streaming_hash(void);
 void test_busy_object(void);
+void test_aes_ecb_fips197(void);
+void test_cbc_roundtrip(void);
+void test_cbc_stream_odd_chunks(void);
+void test_ctr_stream(void);
+void test_gcm_nist_tc2(void);
+void test_gcm_tamper(void);
+void test_cipher_key_not_valid(void);
+void test_cipher_null_pointer(void);
+void test_cipher_wrapped_key(void);
 
 #endif /* !CRYPTO_TEST_H_ */

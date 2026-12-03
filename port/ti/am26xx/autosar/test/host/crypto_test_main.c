@@ -316,6 +316,15 @@ static const ct_case gCases[] = {
     {"test_mac_verify", test_mac_verify},
     {"test_cancel_streaming_hash", test_cancel_streaming_hash},
     {"test_busy_object", test_busy_object},
+    {"test_aes_ecb_fips197", test_aes_ecb_fips197},
+    {"test_cbc_roundtrip", test_cbc_roundtrip},
+    {"test_cbc_stream_odd_chunks", test_cbc_stream_odd_chunks},
+    {"test_ctr_stream", test_ctr_stream},
+    {"test_gcm_nist_tc2", test_gcm_nist_tc2},
+    {"test_gcm_tamper", test_gcm_tamper},
+    {"test_cipher_key_not_valid", test_cipher_key_not_valid},
+    {"test_cipher_null_pointer", test_cipher_null_pointer},
+    {"test_cipher_wrapped_key", test_cipher_wrapped_key},
 };
 
 int main(void)
