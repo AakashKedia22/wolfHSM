@@ -1,0 +1,93 @@
+/*
+ * Copyright (C) 2026 wolfSSL Inc.
+ *
+ * This file is part of wolfHSM.
+ *
+ * wolfHSM is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * wolfHSM is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with wolfHSM.  If not, see <http://www.gnu.org/licenses/>.
+ */
+/*
+ * port/ti/am26xx/autosar/test/host/crypto_test.h
+ *
+ * Minimal test framework and harness hooks for the Crypto Driver tests.
+ * The same test functions run on the host (this directory) and, later, on
+ * the board.
+ */
+
+#ifndef CRYPTO_TEST_H_
+#define CRYPTO_TEST_H_
+
+#include <stdio.h>
+#include <string.h>
+
+#include "Crypto.h"
+#include "Det.h"
+
+/* Set by a failing assertion in the running test */
+extern int ct_failed;
+
+#define CT_ASSERT(cond)                                                   \
+    do {                                                                  \
+        if (!(cond)) {                                                    \
+            printf("    FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);    \
+            ct_failed = 1;                                                \
+            return;                                                       \
+        }                                                                 \
+    } while (0)
+
+#define CT_ASSERT_EQ(a, b)                                                \
+    do {                                                                  \
+        long long ct_a_ = (long long)(a);                                 \
+        long long ct_b_ = (long long)(b);                                 \
+        if (ct_a_ != ct_b_) {                                             \
+            printf("    FAIL %s:%d: %s == %s (%lld vs %lld)\n", __FILE__, \
+                   __LINE__, #a, #b, ct_a_, ct_b_);                       \
+            ct_failed = 1;                                                \
+            return;                                                       \
+        }                                                                 \
+    } while (0)
+
+/* Never prints the compared bytes (they may be key material) */
+#define CT_ASSERT_MEM(a, b, len)                                          \
+    do {                                                                  \
+        if (memcmp((a), (b), (len)) != 0) {                               \
+            printf("    FAIL %s:%d: memcmp(%s, %s, %u)\n", __FILE__,      \
+                   __LINE__, #a, #b, (unsigned)(len));                    \
+            ct_failed = 1;                                                \
+            return;                                                       \
+        }                                                                 \
+    } while (0)
+
+typedef void (*ct_fn)(void);
+
+typedef struct {
+    const char* name;
+    ct_fn       fn;
+} ct_case;
+
+/* Harness access (crypto_test_main.c) */
+#include "wolfhsm/wh_client.h"
+#include "wolfhsm/wh_server.h"
+whClientContext* ct_Client(void);
+whServerContext* ct_Server(void);
+
+/* Crypto_Wh_SetClient(ct_Client()) then Crypto_Init() */
+void ct_DriverInit(void);
+
+/* Test functions */
+void test_version_info(void);
+void test_version_null(void);
+void test_uninit_rejected(void);
+void test_init_without_client(void);
+
+#endif /* !CRYPTO_TEST_H_ */
