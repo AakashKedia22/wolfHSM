@@ -75,6 +75,8 @@ typedef struct Crypto_ObjCtxType {
     uint32  aadLen;   /* GCM: AAD bytes at the end of buf */
     whKeyId hsmKeyId;  /* wolfHSM key of the job (one-shot primitives) */
     uint8   hashType;  /* wolfCrypt hash type (HMAC) */
+    boolean useShe;    /* the job's key is a SHE key (one-shot SHE commands) */
+    uint8   sheSlot;   /* SHE key slot of the job's key */
 } Crypto_ObjCtxType;
 
 #define CRYPTO_MAX_OBJECTS 2u
@@ -166,6 +168,12 @@ Std_ReturnType Crypto_Key_RamWrite(uint32 cryptoKeyId, uint32 elementId,
 
 /* Is the element configured for the key (and the key known)? */
 boolean Crypto_Key_HasElement(uint32 cryptoKeyId, uint32 elementId);
+
+/* Is the job's key a SHE key (element 1 of format BIN_SHEKEYS)? If so, check
+ * it is valid and loaded and return its SHE slot (vendor element 1000).
+ * *isShe is FALSE and E_OK is returned for any other key. */
+Std_ReturnType Crypto_Key_UseShe(uint32 cryptoKeyId, boolean* isShe,
+                                 uint8* slot);
 
 /* RAM-resident element data and current length; CRYPTO_E_KEY_NOT_AVAILABLE if
  * never written, E_NOT_OK if unknown or not RAM-resident */

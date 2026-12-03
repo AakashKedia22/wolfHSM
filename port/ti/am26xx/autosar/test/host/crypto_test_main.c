@@ -446,6 +446,9 @@ static const ct_case gCases[] = {
     {"test_random_seed_she", test_random_seed_she},
     {"test_cert_unsupported", test_cert_unsupported},
     {"test_keymgmt_dets", test_keymgmt_dets},
+    {"test_she_load_key_proof", test_she_load_key_proof},
+    {"test_she_cmac", test_she_cmac},
+    {"test_she_ecb", test_she_ecb},
 };
 
 int main(void)

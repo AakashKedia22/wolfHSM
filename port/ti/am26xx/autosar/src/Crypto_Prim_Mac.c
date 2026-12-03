@@ -29,6 +29,7 @@
 #include "Crypto_Wh.h"
 
 #include "wolfhsm/wh_client_crypto.h"
+#include "wolfhsm/wh_client_she.h"
 #include "wolfhsm/wh_error.h"
 
 #include <wolfssl/wolfcrypt/error-crypt.h>
@@ -80,12 +81,31 @@ static Std_ReturnType macRun(Crypto_ObjCtxType* ctx, Crypto_JobType* job,
     int            rc;
 
     if ((mode & CRYPTO_MODE_START) != 0u) {
-        ret = Crypto_Key_Use(job->cryptoKeyId, CRYPTO_KE_MAC_KEY,
-                             &ctx->hsmKeyId);
+        boolean isShe;
+
+        ret = Crypto_Key_UseShe(job->cryptoKeyId, &isShe, &ctx->sheSlot);
         if (ret != E_OK) {
             return ret;
         }
-        if (isCmac) {
+        ctx->useShe = isShe;
+        if (isShe) {
+            /* SHE key: AES-CMAC through the SHE command set, one-shot */
+            if (!isCmac) {
+                return E_NOT_OK;
+            }
+            ctx->bufLen = 0u;
+        }
+        else {
+            ret = Crypto_Key_Use(job->cryptoKeyId, CRYPTO_KE_MAC_KEY,
+                                 &ctx->hsmKeyId);
+            if (ret != E_OK) {
+                return ret;
+            }
+        }
+        if (isShe) {
+            /* nothing more to set up */
+        }
+        else if (isCmac) {
             rc = wc_InitCmac_ex(&ctx->u.cmac, NULL, 0, WC_CMAC_AES, NULL, NULL,
                                 WH_DEV_ID);
             if (rc != 0) {
@@ -108,7 +128,7 @@ static Std_ReturnType macRun(Crypto_ObjCtxType* ctx, Crypto_JobType* job,
     }
 
     if (((mode & CRYPTO_MODE_UPDATE) != 0u) && (io->inputLength > 0u)) {
-        if (isCmac) {
+        if (isCmac && !ctx->useShe) {
             rc = wc_CmacUpdate(&ctx->u.cmac, io->inputPtr, io->inputLength);
             if (rc != 0) {
                 return Crypto_Wh_MapError(rc);
@@ -125,7 +145,15 @@ static Std_ReturnType macRun(Crypto_ObjCtxType* ctx, Crypto_JobType* job,
     }
 
     if ((mode & CRYPTO_MODE_FINISH) != 0u) {
-        if (isCmac) {
+        if (ctx->useShe) {
+            rc = wh_Client_SheGenerateMac(Crypto_Wh_Client(), ctx->sheSlot,
+                                          ctx->buf, ctx->bufLen, mac, 16u);
+            if (rc != WH_ERROR_OK) {
+                return Crypto_Wh_MapError(rc);
+            }
+            *macLen = 16u;
+        }
+        else if (isCmac) {
             word32 sz = 16u;
 
             rc = wc_CmacFinal(&ctx->u.cmac, mac, &sz);

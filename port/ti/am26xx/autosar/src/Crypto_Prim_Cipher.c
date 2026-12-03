@@ -35,6 +35,8 @@
 #include "Crypto_Wh.h"
 
 #include "wolfhsm/wh_client_crypto.h"
+#include "wolfhsm/wh_client_she.h"
+#include "wolfhsm/wh_error.h"
 
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
@@ -104,6 +106,78 @@ static int blockCrypt(Crypto_ObjCtxType* ctx, Crypto_AlgorithmModeType mode,
     }
 }
 
+/* SHE key: one-shot SHE ECB/CBC. UPDATE buffers the input (up to
+ * CRYPTO_WH_ONESHOT_MAX), FINISH runs the command and returns everything. */
+static Std_ReturnType sheCipherRun(Crypto_ObjCtxType* ctx, Crypto_JobType* job,
+                                   boolean enc)
+{
+    Crypto_JobPrimitiveInputOutputType* io = &job->jobPrimitiveInputOutput;
+    const Crypto_AlgorithmModeType      md =
+        job->jobPrimitiveInfo->primitiveInfo->algorithm.mode;
+    const uint32 mode = (uint32)io->mode;
+    uint8        iv[CRYPTO_AES_BLOCK];
+    uint8*       ivp;
+    uint32       ivLen = 0u;
+    int          rc;
+
+    if ((md != CRYPTO_ALGOMODE_ECB) && (md != CRYPTO_ALGOMODE_CBC)) {
+        return E_NOT_OK;
+    }
+    if ((mode & CRYPTO_MODE_START) != 0u) {
+        ctx->bufLen = 0u;
+    }
+    if (((mode & CRYPTO_MODE_UPDATE) != 0u) && (io->inputLength > 0u)) {
+        if ((ctx->bufLen + io->inputLength) > CRYPTO_WH_ONESHOT_MAX) {
+            return E_NOT_OK;
+        }
+        memcpy(&ctx->buf[ctx->bufLen], io->inputPtr, io->inputLength);
+        ctx->bufLen += io->inputLength;
+    }
+    if ((mode & CRYPTO_MODE_FINISH) == 0u) {
+        if (io->outputLengthPtr != NULL) {
+            *io->outputLengthPtr = 0u; /* output comes at FINISH */
+        }
+        return E_OK;
+    }
+
+    if ((io->outputPtr == NULL) || (io->outputLengthPtr == NULL)) {
+        Crypto_DetError(CRYPTO_SID_PROCESSJOB, CRYPTO_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if ((ctx->bufLen == 0u) || ((ctx->bufLen % CRYPTO_AES_BLOCK) != 0u)) {
+        return E_NOT_OK;
+    }
+    if (*io->outputLengthPtr < ctx->bufLen) {
+        Crypto_DetRuntime(CRYPTO_SID_PROCESSJOB, CRYPTO_E_RE_SMALL_BUFFER);
+        return CRYPTO_E_SMALL_BUFFER;
+    }
+    if (md == CRYPTO_ALGOMODE_CBC) {
+        if ((Crypto_Key_Ram(job->cryptoKeyId, CRYPTO_KE_CIPHER_IV, &ivp, &ivLen) !=
+             E_OK) ||
+            (ivLen != CRYPTO_AES_BLOCK)) {
+            return CRYPTO_E_KEY_NOT_AVAILABLE;
+        }
+        memcpy(iv, ivp, sizeof(iv));
+        rc = enc ? wh_Client_SheEncCbc(Crypto_Wh_Client(), ctx->sheSlot, iv,
+                                       sizeof(iv), ctx->buf, io->outputPtr,
+                                       ctx->bufLen)
+                 : wh_Client_SheDecCbc(Crypto_Wh_Client(), ctx->sheSlot, iv,
+                                       sizeof(iv), ctx->buf, io->outputPtr,
+                                       ctx->bufLen);
+    }
+    else {
+        rc = enc ? wh_Client_SheEncEcb(Crypto_Wh_Client(), ctx->sheSlot, ctx->buf,
+                                       io->outputPtr, ctx->bufLen)
+                 : wh_Client_SheDecEcb(Crypto_Wh_Client(), ctx->sheSlot, ctx->buf,
+                                       io->outputPtr, ctx->bufLen);
+    }
+    if (rc != WH_ERROR_OK) {
+        return Crypto_Wh_MapError(rc);
+    }
+    *io->outputLengthPtr = ctx->bufLen;
+    return E_OK;
+}
+
 static Std_ReturnType cipherRun(Crypto_ObjCtxType* ctx, Crypto_JobType* job,
                                 boolean enc)
 {
@@ -122,10 +196,22 @@ static Std_ReturnType cipherRun(Crypto_ObjCtxType* ctx, Crypto_JobType* job,
     }
 
     if ((mode & CRYPTO_MODE_START) != 0u) {
-        ret = cipherStart(ctx, job, (boolean)(md != CRYPTO_ALGOMODE_ECB));
+        boolean isShe;
+
+        ret = Crypto_Key_UseShe(job->cryptoKeyId, &isShe, &ctx->sheSlot);
         if (ret != E_OK) {
             return ret;
         }
+        ctx->useShe = isShe;
+        if (!isShe) {
+            ret = cipherStart(ctx, job, (boolean)(md != CRYPTO_ALGOMODE_ECB));
+            if (ret != E_OK) {
+                return ret;
+            }
+        }
+    }
+    if (ctx->useShe) {
+        return sheCipherRun(ctx, job, enc);
     }
 
     if ((mode & CRYPTO_MODE_UPDATE) != 0u) {

@@ -32,6 +32,8 @@
 #include "Crypto_Wh.h"
 
 #include "wolfhsm/wh_client.h"
+#include "wolfhsm/wh_client_she.h"
+#include "wolfhsm/wh_she_common.h"
 #include "wolfhsm/wh_error.h"
 #include "wolfhsm/wh_common.h"
 
@@ -273,6 +275,35 @@ Std_ReturnType Crypto_Key_Use(uint32 cryptoKeyId, uint32 elementId,
     return Crypto_Key_HsmId(cryptoKeyId, elementId, out);
 }
 
+Std_ReturnType Crypto_Key_UseShe(uint32 cryptoKeyId, boolean* isShe,
+                                 uint8* slot)
+{
+    uint32 ki;
+    uint32 ei;
+    uint32 si;
+
+    *isShe = FALSE;
+    if (!findKey(cryptoKeyId, &ki)) {
+        Crypto_DetError(CRYPTO_SID_PROCESSJOB, CRYPTO_E_PARAM_HANDLE);
+        return E_NOT_OK;
+    }
+    if (!findElem(ki, CRYPTO_KE_CIPHER_KEY, &ei) ||
+        (elemCfg(ki, ei)->format != CRYPTO_KE_FORMAT_BIN_SHEKEYS)) {
+        return E_OK;
+    }
+    *isShe = TRUE;
+    if (!gKeyState[ki].valid) {
+        return CRYPTO_E_KEY_NOT_VALID;
+    }
+    if (!gKeyState[ki].e[ei].present ||
+        !findElem(ki, CRYPTO_KE_VENDOR_SHE_SLOT, &si) ||
+        !gKeyState[ki].e[si].present) {
+        return CRYPTO_E_KEY_NOT_AVAILABLE;
+    }
+    *slot = gPool[gKeyState[ki].e[si].ramOff];
+    return E_OK;
+}
+
 Std_ReturnType Crypto_Key_Ram(uint32 cryptoKeyId, uint32 elementId,
                               uint8** data, uint32* len)
 {
@@ -415,7 +446,40 @@ static Std_ReturnType writeElem(uint32 ki, uint32 ei, const uint8* data,
         return CRYPTO_E_KEY_WRITE_FAIL;
     }
 
-    if (encrypted) {
+    if ((ec->format == CRYPTO_KE_FORMAT_BIN_SHEKEYS) && !encrypted) {
+        /* M1|M2|M3 (16+32+16): SHE key update inside the HSM; M4|M5 come back
+         * as the proof element. The key bytes never reach the R5F. */
+        uint8    m[WH_SHE_M1_SZ + WH_SHE_M2_SZ + WH_SHE_M3_SZ];
+        uint8    m4[WH_SHE_M4_SZ];
+        uint8    m5[WH_SHE_M5_SZ];
+        uint32   pi;
+        int      rc;
+
+        if (len != sizeof(m)) {
+            return CRYPTO_E_KEY_SIZE_MISMATCH;
+        }
+        memcpy(m, data, sizeof(m));
+        rc = wh_Client_SheLoadKey(Crypto_Wh_Client(), m, &m[WH_SHE_M1_SZ],
+                                  &m[WH_SHE_M1_SZ + WH_SHE_M2_SZ], m4, m5);
+        Crypto_Wipe(m, (uint32)sizeof(m));
+        if (rc != WH_ERROR_OK) {
+            return CRYPTO_E_KEY_WRITE_FAIL;
+        }
+        es->present = TRUE;
+        es->len     = len;
+        if (findElem(ki, CRYPTO_KE_MAC_PROOF, &pi) ||
+            findElem(ki, CRYPTO_KE_CIPHER_PROOF, &pi)) {
+            if (elemCfg(ki, pi)->maxSize >= (WH_SHE_M4_SZ + WH_SHE_M5_SZ)) {
+                memcpy(&gPool[gKeyState[ki].e[pi].ramOff], m4, WH_SHE_M4_SZ);
+                memcpy(&gPool[gKeyState[ki].e[pi].ramOff + WH_SHE_M4_SZ], m5,
+                       WH_SHE_M5_SZ);
+                gKeyState[ki].e[pi].len     = WH_SHE_M4_SZ + WH_SHE_M5_SZ;
+                gKeyState[ki].e[pi].present = TRUE;
+            }
+        }
+        ret = E_OK;
+    }
+    else if (encrypted) {
         ret = writeHsmWrapped(ki, ei, data, len);
     }
     else {

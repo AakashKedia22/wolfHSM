@@ -161,6 +161,16 @@ static const Crypto_KeyElementCfgType gRngSheElems[] = {
 static const Crypto_KeyElementCfgType gAesExport42Elems[] = {
     KE(1u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 42u, FALSE, FALSE, NULL, 0u),
 };
+/* SHE key slot 4: M1|M2|M3 written to element 1 runs the SHE key update; the
+ * M4|M5 proof is read from element 2; vendor element 1000 is the slot number */
+static const uint8 gSheSlot4 = 4u;
+static const Crypto_KeyElementCfgType gSheKey4Elems[] = {
+    {1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 64u, FALSE, FALSE,
+     CRYPTO_KE_FORMAT_BIN_SHEKEYS, NULL, 0u},
+    KE(2u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 48u, FALSE, FALSE, NULL, 0u),
+    KE(CRYPTO_KE_VENDOR_SHE_SLOT, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 1u, FALSE,
+       FALSE, &gSheSlot4, 1u),
+};
 static const Crypto_KeyElementCfgType gHmacElems[] = {
     KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
 };
@@ -176,6 +186,7 @@ static const Crypto_KeyTypeCfgType gKtKeyexP256    = KT(gKeyexP256Elems);
 static const Crypto_KeyTypeCfgType gKtKdf          = KT(gKdfElems);
 static const Crypto_KeyTypeCfgType gKtKeygenSym    = KT(gKeygenSymElems);
 static const Crypto_KeyTypeCfgType gKtHmac         = KT(gHmacElems);
+static const Crypto_KeyTypeCfgType gKtSheKey4      = KT(gSheKey4Elems);
 static const Crypto_KeyTypeCfgType gKtKeygenEcc    = KT_ECC(gKeygenEccElems);
 static const Crypto_KeyTypeCfgType gKtKeyexX25519  = KT(gKeyexX25519Elems);
 static const Crypto_KeyTypeCfgType gKtKdfCmac      = KT(gKdfCmacElems);
@@ -199,6 +210,7 @@ static const Crypto_KeyCfgType gKeys[] = {
     {13u, &gKtKdfCmac, 0u},
     {14u, &gKtRngShe, 0u},
     {15u, &gKtAesExport42, 0u},
+    {16u, &gKtSheKey4, 0u},
 };
 
 static const uint16 gCounterIds[] = {1u, 2u};

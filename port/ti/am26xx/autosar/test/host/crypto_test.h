@@ -192,5 +192,8 @@ void test_derive_pbkdf_unsupported(void);
 void test_random_seed_she(void);
 void test_cert_unsupported(void);
 void test_keymgmt_dets(void);
+void test_she_load_key_proof(void);
+void test_she_cmac(void);
+void test_she_ecb(void);
 
 #endif /* !CRYPTO_TEST_H_ */

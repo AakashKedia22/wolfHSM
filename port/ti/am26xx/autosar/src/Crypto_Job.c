@@ -79,6 +79,8 @@ void Crypto_Job_Reset(Crypto_ObjCtxType* ctx)
     ctx->aadLen    = 0u;
     ctx->hsmKeyId  = 0u;
     ctx->hashType  = 0u;
+    ctx->useShe    = FALSE;
+    ctx->sheSlot   = 0u;
     ctx->wcKind    = CRYPTO_WCKIND_NONE;
     ctx->activeJob = NULL;
     ctx->busy      = FALSE;
