@@ -44,6 +44,12 @@ void Crypto_Wipe(void* buf, uint32 len)
     }
 }
 
+void Crypto_DeInit(void)
+{
+    (void)Crypto_Job_Init(); /* free any wolfCrypt state of a streaming job */
+    gInitialized = FALSE;
+}
+
 void Crypto_DetError(uint8 apiId, uint8 errorId)
 {
 #if (CRYPTO_DEV_ERROR_DETECT == STD_ON)

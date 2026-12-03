@@ -42,8 +42,6 @@ CT_JPI(gEcbEncShe, 0u, CRYPTO_ENCRYPT, CRYPTO_ALGOFAM_AES,
 
 static const uint8_t kUid[WH_SHE_UID_SZ] = {0, 0, 0, 0, 0, 0, 0, 0,
                                             0, 0, 0, 0, 0, 0, 1};
-static const uint8_t kSecret[16] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
-                                    0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
 static const uint8_t kMaster[16] = {0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
                                     0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf};
 static const uint8_t kSheKey[16] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
@@ -51,6 +49,7 @@ static const uint8_t kSheKey[16] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x
 
 static uint32_t gMasterLoaded;
 static uint32_t gSlot4Count;
+
 
 /* SHE state up and the MASTER_ECU_KEY loaded (once); 0 ok, 1 skipped */
 static int sheReady(void)
@@ -61,18 +60,13 @@ static int sheReady(void)
         return up;
     }
     if (gMasterLoaded == 0u) {
-        uint8_t m1[WH_SHE_M1_SZ], m2[WH_SHE_M2_SZ], m3[WH_SHE_M3_SZ];
-        uint8_t m4[WH_SHE_M4_SZ], m5[WH_SHE_M5_SZ];
-        uint8_t o4[WH_SHE_M4_SZ], o5[WH_SHE_M5_SZ];
+        /* test-only pre-programming: independent of a counter persisted by an
+         * earlier boot of the board demo */
+        uint8_t master[16];
 
-        if (wh_She_GenerateLoadableKey(WH_SHE_MASTER_ECU_KEY_ID,
-                                       WH_SHE_SECRET_KEY_ID, 1, 0,
-                                       (uint8_t*)kUid, (uint8_t*)kMaster,
-                                       (uint8_t*)kSecret, m1, m2, m3, m4, m5) !=
-            0) {
-            return -1;
-        }
-        if (wh_Client_SheLoadKey(ct_Client(), m1, m2, m3, o4, o5) != 0) {
+        memcpy(master, kMaster, sizeof(master));
+        if (wh_Client_ShePreProgramKey(ct_Client(), WH_SHE_MASTER_ECU_KEY_ID, 0,
+                                       0, master, sizeof(master)) != 0) {
             return -1;
         }
         gMasterLoaded = 1u;
@@ -86,9 +80,11 @@ static int buildUpdate(uint8_t* m123, uint8_t* m45)
     uint8_t m1[WH_SHE_M1_SZ], m2[WH_SHE_M2_SZ], m3[WH_SHE_M3_SZ];
     uint8_t m4[WH_SHE_M4_SZ], m5[WH_SHE_M5_SZ];
 
-    gSlot4Count++;
-    if (wh_She_GenerateLoadableKey(4, WH_SHE_MASTER_ECU_KEY_ID, gSlot4Count + 1u,
-                                   0, (uint8_t*)kUid, (uint8_t*)kSheKey,
+    /* a clean slot, so the update counter restarts (a previous boot of the
+     * board demo may have persisted slot 4) */
+    (void)wh_Client_SheDestroyKey(ct_Client(), 4);
+    gSlot4Count = 1u;
+    if (wh_She_GenerateLoadableKey(4, WH_SHE_MASTER_ECU_KEY_ID, gSlot4Count, 0, (uint8_t*)kUid, (uint8_t*)kSheKey,
                                    (uint8_t*)kMaster, m1, m2, m3, m4, m5) != 0) {
         return -1;
     }
@@ -111,7 +107,7 @@ void test_she_load_key_proof(void)
     ct_DriverInit();
     up = sheReady();
     if (up > 0) {
-        printf("    (skipped: server lacks SHE test key management)\n");
+        CT_PRINTF("    (skipped: server lacks SHE test key management)\n");
         return;
     }
     CT_ASSERT_EQ(up, 0);
@@ -145,7 +141,7 @@ void test_she_cmac(void)
     ct_DriverInit();
     up = sheReady();
     if (up > 0) {
-        printf("    (skipped: server lacks SHE test key management)\n");
+        CT_PRINTF("    (skipped: server lacks SHE test key management)\n");
         return;
     }
     CT_ASSERT_EQ(up, 0);
@@ -193,7 +189,7 @@ void test_she_ecb(void)
     ct_DriverInit();
     up = sheReady();
     if (up > 0) {
-        printf("    (skipped: server lacks SHE test key management)\n");
+        CT_PRINTF("    (skipped: server lacks SHE test key management)\n");
         return;
     }
     CT_ASSERT_EQ(up, 0);

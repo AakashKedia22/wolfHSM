@@ -22,7 +22,11 @@ endif
 
 # Test selection: smoke (default) is the client smoke test only; suite adds the
 # wolfHSM test suite (test-refactor) with a local server on the R5F, and the
-# wolfCrypt test, see wh_am26xx_test_suite.c; shepersist is smoke plus the SHE
+# wolfCrypt test, see wh_am26xx_test_suite.c; autosar runs the AUTOSAR Crypto
+# Driver (port/ti/am26xx/autosar) test table against the HSM instead of the
+# smoke test, see wh_am26xx_autosar_demo.c (needs the HSM built with
+# WH_SHE_TEST=yes, flash and run twice for the key 0 persistence check);
+# shepersist is smoke plus the SHE
 # key persistence test (flash and run twice, needs the HSM built with
 # WH_SHE_TEST=yes, and not in the same boot as the suite)
 WOLFHSM_TEST ?= smoke
@@ -78,6 +82,8 @@ WH_RSA ?= no
 # test-only SHE key API (and the HSM built with WH_SHE_TEST=yes).
 WH_SHE ?= yes
 ifeq ($(WOLFHSM_TEST),suite)
+WH_SHE_TEST ?= yes
+else ifeq ($(WOLFHSM_TEST),autosar)
 WH_SHE_TEST ?= yes
 else ifeq ($(WOLFHSM_TEST),shepersist)
 WH_SHE_TEST ?= yes
@@ -214,6 +220,56 @@ DEFINES_common += \
 $(WH_TEST_SUITE_FILES:%.c=%.obj): CFLAGS += -Wno-error
 
 # Own linker script: bigger OCRAM, heap and stack, plus the test RAM region
+LNK_FILES_common = $(WH_AM26XX_PATH)/mcu/linker_wh_test.cmd
+
+endif
+
+ifeq ($(WOLFHSM_TEST),autosar)
+
+# AUTOSAR Crypto Driver (R4.3.1) over wolfHSM, its demo configuration and the
+# host test table, which runs unchanged on the board
+AUTOSAR_DIR := $(WH_AM26XX_PATH)/autosar
+AUTOSAR_TEST_DIR := $(AUTOSAR_DIR)/test/host
+
+AUTOSAR_DRIVER_FILES := \
+	$(notdir $(wildcard $(AUTOSAR_DIR)/src/*.c)) \
+	Crypto_DemoCfg.c \
+
+# crypto_test_main.c is the host harness (POSIX time, files), not for the board
+AUTOSAR_TEST_FILES := \
+	$(filter-out crypto_test_main.c, $(notdir $(wildcard $(AUTOSAR_TEST_DIR)/*.c))) \
+	wh_am26xx_autosar_demo.c \
+
+# No filename may exist twice: the object directory is flat
+ifneq ($(words $(sort $(FILES_common) $(AUTOSAR_DRIVER_FILES) $(AUTOSAR_TEST_FILES))), \
+       $(words $(FILES_common) $(AUTOSAR_DRIVER_FILES) $(AUTOSAR_TEST_FILES)))
+$(error duplicate source file names in the AUTOSAR build)
+endif
+
+FILES_common += $(AUTOSAR_DRIVER_FILES) $(AUTOSAR_TEST_FILES)
+
+FILES_PATH_common += \
+	$(AUTOSAR_DIR)/src \
+	$(AUTOSAR_DIR)/cfg \
+	$(AUTOSAR_TEST_DIR) \
+
+INCLUDES_common += \
+	-I$(AUTOSAR_DIR)/include \
+	-I$(AUTOSAR_DIR)/src \
+	-I$(AUTOSAR_TEST_DIR) \
+
+# CT_PRINTF / WOLFHSM_CFG_PRINTF to the UART (wh_Am26xx_Printf, defined by the
+# demo). The driver itself (src, cfg) keeps the SDK warning policy.
+DEFINES_common += \
+	-DWH_AM26XX_AUTOSAR_DEMO \
+	-DCT_PRINTF=wh_Am26xx_Printf \
+	-DWOLFHSM_CFG_PRINTF=wh_Am26xx_Printf \
+	-include $(WH_AM26XX_PATH)/mcu/wh_am26xx_printf.h \
+
+# Test sources keep their own warning policy (like the suite)
+$(AUTOSAR_TEST_FILES:%.c=%.obj): CFLAGS += -Wno-error
+
+# Own linker script: bigger OCRAM, heap and stack
 LNK_FILES_common = $(WH_AM26XX_PATH)/mcu/linker_wh_test.cmd
 
 endif

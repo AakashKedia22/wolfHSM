@@ -30,6 +30,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Test output (the board demo redirects it to the UART) */
+#ifndef CT_PRINTF
+#define CT_PRINTF printf
+#endif
+
 #include "Crypto.h"
 #include "Det.h"
 
@@ -39,7 +44,7 @@ extern int ct_failed;
 #define CT_ASSERT(cond)                                                   \
     do {                                                                  \
         if (!(cond)) {                                                    \
-            printf("    FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);    \
+            CT_PRINTF("    FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);    \
             ct_failed = 1;                                                \
             return;                                                       \
         }                                                                 \
@@ -50,7 +55,7 @@ extern int ct_failed;
         long long ct_a_ = (long long)(a);                                 \
         long long ct_b_ = (long long)(b);                                 \
         if (ct_a_ != ct_b_) {                                             \
-            printf("    FAIL %s:%d: %s == %s (%lld vs %lld)\n", __FILE__, \
+            CT_PRINTF("    FAIL %s:%d: %s == %s (%lld vs %lld)\n", __FILE__, \
                    __LINE__, #a, #b, ct_a_, ct_b_);                       \
             ct_failed = 1;                                                \
             return;                                                       \
@@ -61,7 +66,7 @@ extern int ct_failed;
 #define CT_ASSERT_MEM(a, b, len)                                          \
     do {                                                                  \
         if (memcmp((a), (b), (len)) != 0) {                               \
-            printf("    FAIL %s:%d: memcmp(%s, %s, %u)\n", __FILE__,      \
+            CT_PRINTF("    FAIL %s:%d: memcmp(%s, %s, %u)\n", __FILE__,      \
                    __LINE__, #a, #b, (unsigned)(len));                    \
             ct_failed = 1;                                                \
             return;                                                       \
@@ -116,12 +121,20 @@ static inline int ct_Hex(const char* hex, uint8* out, uint32 maxLen)
 
 /* Harness access (crypto_test_main.c) */
 #include "wolfhsm/wh_client.h"
-#include "wolfhsm/wh_server.h"
 whClientContext* ct_Client(void);
-whServerContext* ct_Server(void);
 
-/* Crypto_Wh_SetClient(ct_Client()) then Crypto_Init() */
+/* Evict every driver key from the HSM key cache (the HSM has few slots; the
+ * NVM copies of persistent keys stay), then Crypto_Wh_SetClient(ct_Client())
+ * and Crypto_Init() */
+void ct_EvictDriverKeys(void);
 void ct_DriverInit(void);
+
+/* Run the whole table (ct_cases), print "N passed, M failed"; returns M */
+int ct_RunAll(void);
+
+/* The table, in crypto_test_list.c (shared by the host and the board demo) */
+extern const ct_case ct_cases[];
+extern const unsigned ct_num_cases;
 
 /* SHE test fixture: UID, secure boot, SECRET_KEY, PRNG_SEED, InitRnd (once).
  * Needs a server built with WOLFHSM_CFG_SHE_ENABLE_TEST_KEY_MGMT (the board

@@ -25,6 +25,7 @@
 
 #include "crypto_test.h"
 #include "Crypto_Wh.h"
+#include "wolfhsm/wh_error.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/ecc.h>

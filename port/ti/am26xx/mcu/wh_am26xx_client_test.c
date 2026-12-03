@@ -1188,6 +1188,16 @@ void wh_Am26xx_ClientTest(HsmClient_t* hsmClient)
     }
     TestResult("init and comm init", rc);
 
+#ifdef WH_AM26XX_AUTOSAR_DEMO
+    if (rc == WH_ERROR_OK) {
+        /* AUTOSAR Crypto Driver demo instead of the smoke test steps */
+        (void)echoIn;
+        (void)echoOut;
+        (void)echoLen;
+        if (wh_Am26xx_AutosarDemo(hsmClient, &gClient) != 0) {
+            gFailures++;
+        }
+#else
     if (rc == WH_ERROR_OK) {
         /* b. echo */
         memset(echoOut, 0, sizeof(echoOut));
@@ -1220,6 +1230,8 @@ void wh_Am26xx_ClientTest(HsmClient_t* hsmClient)
 
         /* d. crypto offloaded to the HSM */
         TestCrypto();
+
+#endif /* WH_AM26XX_AUTOSAR_DEMO */
 
         /* e. close */
         rc = wh_Client_CommClose(&gClient);

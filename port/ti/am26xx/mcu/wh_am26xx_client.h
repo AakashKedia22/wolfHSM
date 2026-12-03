@@ -30,6 +30,8 @@
 
 #include "wh_am26xx_printf.h"
 
+#include "wolfhsm/wh_client.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -44,6 +46,13 @@ void wh_Am26xx_ClientSetSeedSource(HsmClient_t* hsmClient);
 
 /* Smoke test of the client over the HSM, see wh_am26xx_client_test.c */
 void wh_Am26xx_ClientTest(HsmClient_t* hsmClient);
+
+#ifdef WH_AM26XX_AUTOSAR_DEMO
+/* AUTOSAR Crypto Driver demo (wh_am26xx_autosar_demo.c): runs the driver test
+ * table against the HSM through the already initialised client. Returns the
+ * number of failed tests. */
+int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client);
+#endif
 
 #ifdef WH_AM26XX_TEST_SUITE
 /* Full wolfHSM test suite (test-refactor): misc and server tests against a

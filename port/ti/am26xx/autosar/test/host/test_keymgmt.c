@@ -269,7 +269,7 @@ void test_random_seed_she(void)
     ct_DriverInit();
     up = ct_SheBringUp();
     if (up > 0) {
-        printf("    (skipped: server lacks SHE test key management)\n");
+        CT_PRINTF("    (skipped: server lacks SHE test key management)\n");
         return;
     }
     CT_ASSERT_EQ(up, 0);

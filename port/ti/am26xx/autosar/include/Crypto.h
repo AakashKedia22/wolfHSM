@@ -111,7 +111,11 @@ Std_ReturnType Crypto_CertificateVerify(uint32 cryptoKeyId,
 
 void Crypto_MainFunction(void);
 
-/* Internal, exported for tests */
+/* Internal, exported for tests and the board demo */
 boolean Crypto_IsInitialized(void);
+
+/* Back to the uninitialised state (not an AUTOSAR service): the demo reads the
+ * restored persistent keys, then the test table starts from "uninitialised" */
+void Crypto_DeInit(void);
 
 #endif /* !CRYPTO_H_ */
