@@ -363,8 +363,21 @@ static Std_ReturnType writeElem(uint32 ki, uint32 ei, const uint8* data,
 
             (void)wh_Client_KeyEvict(c, id);
             es->present = FALSE;
-            rc          = wh_Client_KeyCache(c, elemHsmFlags(ec), NULL, 0, data,
-                                             (uint16_t)len, &id);
+            if (Crypto_Config.keys[ki].keyType->isEccP256 &&
+                (ec->id == CRYPTO_KE_SIGNATURE_KEY)) {
+                /* little-endian X|Y or X|Y|d, imported as a wolfCrypt key */
+                if ((len != 64u) && (len != 96u)) {
+                    return CRYPTO_E_KEY_SIZE_MISMATCH;
+                }
+                rc = (Crypto_Wh_EccImportLe(data, len, id, elemHsmFlags(ec)) ==
+                      E_OK)
+                         ? WH_ERROR_OK
+                         : WH_ERROR_ABORTED;
+            }
+            else {
+                rc = wh_Client_KeyCache(c, elemHsmFlags(ec), NULL, 0, data,
+                                        (uint16_t)len, &id);
+            }
             if (rc != WH_ERROR_OK) {
                 return CRYPTO_E_KEY_WRITE_FAIL;
             }
@@ -386,6 +399,45 @@ static Std_ReturnType writeElem(uint32 ki, uint32 ei, const uint8* data,
 
 /* ---- element read ---- */
 
+/* Plaintext read of a readable HSM element: raw key bytes, or the
+ * little-endian form for a P-256 key */
+static Std_ReturnType readHsmPlain(uint32 ki, const Crypto_KeyElementCfgType* ec,
+                                   uint8* buf, uint32 cap, uint32* len)
+{
+    whKeyId id = elemHsmId(ki, ec->id);
+
+    if (Crypto_Config.keys[ki].keyType->isEccP256 &&
+        (ec->id == CRYPTO_KE_SIGNATURE_KEY)) {
+        uint8          le[96];
+        uint32         n = 0u;
+        Std_ReturnType r;
+
+        r = Crypto_Wh_EccExportLe(id, (boolean)(ec->maxSize > 64u), le, &n);
+        if (r == E_OK) {
+            if (n > cap) {
+                r = CRYPTO_E_SMALL_BUFFER;
+            }
+            else {
+                memcpy(buf, le, n);
+                *len = n;
+            }
+        }
+        Crypto_Wipe(le, (uint32)sizeof(le));
+        return r;
+    }
+    {
+        uint16_t sz = (uint16_t)((cap > 0xFFFFu) ? 0xFFFFu : cap);
+        int      rc = wh_Client_KeyExport(Crypto_Wh_Client(), id, NULL, 0, buf,
+                                          &sz);
+
+        if (rc != WH_ERROR_OK) {
+            return Crypto_Wh_MapError(rc);
+        }
+        *len = sz;
+        return E_OK;
+    }
+}
+
 /* Read a plaintext element for Crypto_KeyElementCopy: only elements whose
  * read access allows it, so no secret leaves the HSM that was not readable */
 static Std_ReturnType readForCopy(uint32 ki, uint32 ei, uint8* buf, uint32 cap,
@@ -395,9 +447,6 @@ static Std_ReturnType readForCopy(uint32 ki, uint32 ei, uint8* buf, uint32 cap,
     const Crypto_ElemStateType*     es = &gKeyState[ki].e[ei];
 
     if (isHsmElement(ec->id)) {
-        uint16_t sz = (uint16_t)((cap > 0xFFFFu) ? 0xFFFFu : cap);
-        int      rc;
-
         if (ec->readAccess != CRYPTO_RA_ALLOWED) {
             Crypto_DetRuntime(CRYPTO_SID_KEYELEMENTCOPY,
                               CRYPTO_E_RE_KEY_READ_FAIL);
@@ -408,13 +457,7 @@ static Std_ReturnType readForCopy(uint32 ki, uint32 ei, uint8* buf, uint32 cap,
                               CRYPTO_E_RE_KEY_NOT_AVAILABLE);
             return CRYPTO_E_KEY_NOT_AVAILABLE;
         }
-        rc = wh_Client_KeyExport(Crypto_Wh_Client(), elemHsmId(ki, ec->id), NULL,
-                                 0, buf, &sz);
-        if (rc != WH_ERROR_OK) {
-            return Crypto_Wh_MapError(rc);
-        }
-        *len = sz;
-        return E_OK;
+        return readHsmPlain(ki, ec, buf, cap, len);
     }
 
     /* RAM element: R5F memory holds it anyway */
@@ -577,11 +620,18 @@ Std_ReturnType Crypto_KeyElementGet(uint32 cryptoKeyId, uint32 keyElementId,
     }
 
     if (ec->readAccess == CRYPTO_RA_ALLOWED) {
-        uint16_t sz = (uint16_t)sizeof(tmp);
-
-        rc = wh_Client_KeyExport(Crypto_Wh_Client(), elemHsmId(ki, ec->id), NULL,
-                                 0, tmp, &sz);
-        have = sz;
+        rc = (int)readHsmPlain(ki, ec, tmp, (uint32)sizeof(tmp), &have);
+        if (rc != (int)E_OK) {
+            Crypto_DetRuntime(CRYPTO_SID_KEYELEMENTGET,
+                              (rc == (int)CRYPTO_E_KEY_NOT_AVAILABLE)
+                                  ? CRYPTO_E_RE_KEY_NOT_AVAILABLE
+                                  : (rc == (int)CRYPTO_E_SMALL_BUFFER)
+                                        ? CRYPTO_E_RE_SMALL_BUFFER
+                                        : CRYPTO_E_RE_KEY_READ_FAIL);
+            Crypto_Wipe(tmp, (uint32)sizeof(tmp));
+            return (Std_ReturnType)rc;
+        }
+        rc = WH_ERROR_OK;
     }
     else {
         uint16_t sz = (uint16_t)sizeof(tmp);

@@ -67,6 +67,14 @@ static const Crypto_PrimitiveCfgType gObj0Primitives[] = {
      CRYPTO_ALGOMODE_GCM},
     {CRYPTO_AEADDECRYPT, CRYPTO_ALGOFAM_AES, CRYPTO_ALGOFAM_NOT_SET,
      CRYPTO_ALGOMODE_GCM},
+    {CRYPTO_SIGNATUREGENERATE, CRYPTO_ALGOFAM_ECCNIST, CRYPTO_ALGOFAM_SHA2_256,
+     CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_SIGNATUREVERIFY, CRYPTO_ALGOFAM_ECCNIST, CRYPTO_ALGOFAM_SHA2_256,
+     CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_SECCOUNTERINCREMENT, CRYPTO_ALGOFAM_SECURECOUNTER,
+     CRYPTO_ALGOFAM_NOT_SET, CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_SECCOUNTERREAD, CRYPTO_ALGOFAM_SECURECOUNTER,
+     CRYPTO_ALGOFAM_NOT_SET, CRYPTO_ALGOMODE_NOT_SET},
     {CRYPTO_RANDOMGENERATE, CRYPTO_ALGOFAM_RNG, CRYPTO_ALGOFAM_NOT_SET,
      CRYPTO_ALGOMODE_NOT_SET},
 };
@@ -130,12 +138,13 @@ static const Crypto_KeyElementCfgType gHmacElems[] = {
     KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
 };
 
-#define KT(arr) {(arr), (uint32)(sizeof(arr) / sizeof((arr)[0]))}
+#define KT(arr) {(arr), (uint32)(sizeof(arr) / sizeof((arr)[0])), FALSE}
+#define KT_ECC(arr) {(arr), (uint32)(sizeof(arr) / sizeof((arr)[0])), TRUE}
 static const Crypto_KeyTypeCfgType gKtAes128       = KT(gAes128Elems);
 static const Crypto_KeyTypeCfgType gKtAes128Exp    = KT(gAes128ExpElems);
 static const Crypto_KeyTypeCfgType gKtAes128Wrap   = KT(gAes128WrapElems);
-static const Crypto_KeyTypeCfgType gKtEccP256      = KT(gEccP256Elems);
-static const Crypto_KeyTypeCfgType gKtEccP256Pub   = KT(gEccP256PubElems);
+static const Crypto_KeyTypeCfgType gKtEccP256      = KT_ECC(gEccP256Elems);
+static const Crypto_KeyTypeCfgType gKtEccP256Pub   = KT_ECC(gEccP256PubElems);
 static const Crypto_KeyTypeCfgType gKtKeyexP256    = KT(gKeyexP256Elems);
 static const Crypto_KeyTypeCfgType gKtKdf          = KT(gKdfElems);
 static const Crypto_KeyTypeCfgType gKtKeygenSym    = KT(gKeygenSymElems);
@@ -154,9 +163,11 @@ static const Crypto_KeyCfgType gKeys[] = {
     {9u, &gKtHmac, 0u},
 };
 
+static const uint16 gCounterIds[] = {1u, 2u};
+
 const Crypto_ConfigType Crypto_Config = {
     gObjects, (uint32)(sizeof(gObjects) / sizeof(gObjects[0])),
     gKeys, (uint32)(sizeof(gKeys) / sizeof(gKeys[0])),
-    NULL, 0u, /* secure counter IDs */
+    gCounterIds, (uint32)(sizeof(gCounterIds) / sizeof(gCounterIds[0])),
     0u        /* instanceId */
 };

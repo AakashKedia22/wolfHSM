@@ -170,5 +170,10 @@ void test_gcm_tamper(void);
 void test_cipher_key_not_valid(void);
 void test_cipher_null_pointer(void);
 void test_cipher_wrapped_key(void);
+void test_ecdsa_roundtrip(void);
+void test_ecdsa_verify_external_le_key(void);
+void test_sig_len(void);
+void test_counter_read_increment(void);
+void test_counter_overflow(void);
 
 #endif /* !CRYPTO_TEST_H_ */

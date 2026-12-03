@@ -52,6 +52,7 @@ typedef struct {
 typedef struct {
     const Crypto_KeyElementCfgType* elements;
     uint32                          numElements;
+    boolean isEccP256; /* element 1 is a P-256 key: little-endian X|Y or X|Y|d */
 } Crypto_KeyTypeCfgType;
 
 typedef struct {

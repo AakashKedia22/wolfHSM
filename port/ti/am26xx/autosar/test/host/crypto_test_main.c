@@ -325,6 +325,11 @@ static const ct_case gCases[] = {
     {"test_cipher_key_not_valid", test_cipher_key_not_valid},
     {"test_cipher_null_pointer", test_cipher_null_pointer},
     {"test_cipher_wrapped_key", test_cipher_wrapped_key},
+    {"test_ecdsa_roundtrip", test_ecdsa_roundtrip},
+    {"test_ecdsa_verify_external_le_key", test_ecdsa_verify_external_le_key},
+    {"test_sig_len", test_sig_len},
+    {"test_counter_read_increment", test_counter_read_increment},
+    {"test_counter_overflow", test_counter_overflow},
 };
 
 int main(void)

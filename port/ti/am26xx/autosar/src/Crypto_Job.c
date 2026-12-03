@@ -42,6 +42,10 @@ static const Crypto_PrimFn gPrim[CRYPTO_SERVICE_COUNT] = {
     [CRYPTO_DECRYPT]        = Crypto_Prim_Decrypt,
     [CRYPTO_AEADENCRYPT]    = Crypto_Prim_AeadEncrypt,
     [CRYPTO_AEADDECRYPT]    = Crypto_Prim_AeadDecrypt,
+    [CRYPTO_SIGNATUREGENERATE]   = Crypto_Prim_SignGenerate,
+    [CRYPTO_SIGNATUREVERIFY]     = Crypto_Prim_SignVerify,
+    [CRYPTO_SECCOUNTERINCREMENT] = Crypto_Prim_CounterIncrement,
+    [CRYPTO_SECCOUNTERREAD]      = Crypto_Prim_CounterRead,
     [CRYPTO_RANDOMGENERATE] = Crypto_Prim_Random,
 };
 

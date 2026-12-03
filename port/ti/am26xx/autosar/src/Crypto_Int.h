@@ -90,6 +90,18 @@ Std_ReturnType Crypto_Prim_AeadEncrypt(Crypto_ObjCtxType* ctx,
                                        Crypto_JobType*    job);
 Std_ReturnType Crypto_Prim_AeadDecrypt(Crypto_ObjCtxType* ctx,
                                        Crypto_JobType*    job);
+Std_ReturnType Crypto_Prim_SignGenerate(Crypto_ObjCtxType* ctx,
+                                        Crypto_JobType*    job);
+Std_ReturnType Crypto_Prim_SignVerify(Crypto_ObjCtxType* ctx,
+                                      Crypto_JobType*    job);
+Std_ReturnType Crypto_Prim_CounterIncrement(Crypto_ObjCtxType* ctx,
+                                            Crypto_JobType*    job);
+Std_ReturnType Crypto_Prim_CounterRead(Crypto_ObjCtxType* ctx,
+                                       Crypto_JobType*    job);
+
+/* Create the configured secure counters that do not exist yet (Crypto_Init) */
+Std_ReturnType Crypto_Counter_Init(void);
+
 Std_ReturnType Crypto_Prim_MacGenerate(Crypto_ObjCtxType* ctx,
                                        Crypto_JobType*    job);
 Std_ReturnType Crypto_Prim_MacVerify(Crypto_ObjCtxType* ctx,

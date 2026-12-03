@@ -25,10 +25,13 @@
 #include "wolfhsm/wh_keyid.h"
 #include "port/ti/am26xx/wh_am26xx_svc.h"
 
-#include "Crypto.h"
+#include "Crypto_Int.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
+#include <wolfssl/wolfcrypt/ecc.h>
+#include "wolfhsm/wh_client_crypto.h"
+#include <string.h>
 
 static whClientContext* gClient;
 
@@ -89,4 +92,92 @@ whKeyId Crypto_Wh_KeyId(uint32 cryptoKeyId, uint8 slot)
 whKeyId Crypto_Wh_WrapKeyId(void)
 {
     return WH_CLIENT_KEYID_MAKE_PORT(WH_AM26XX_PORTKEY_DEVWRAP);
+}
+
+Std_ReturnType Crypto_Wh_EccImportLe(const uint8* le, uint32 len, whKeyId id,
+                                     uint32 flags)
+{
+    uint8    x[32];
+    uint8    y[32];
+    uint8    d[32];
+    ecc_key  key;
+    whKeyId  keyId = id;
+    int      rc;
+    Std_ReturnType ret = E_NOT_OK;
+
+    if ((le == NULL) || ((len != 64u) && (len != 96u)) || (gClient == NULL)) {
+        return E_NOT_OK;
+    }
+    memcpy(x, le, 32);
+    memcpy(y, &le[32], 32);
+    Crypto_Wh_Reverse(x, 32);
+    Crypto_Wh_Reverse(y, 32);
+    if (len == 96u) {
+        memcpy(d, &le[64], 32);
+        Crypto_Wh_Reverse(d, 32);
+    }
+
+    rc = wc_ecc_init_ex(&key, NULL, INVALID_DEVID);
+    if (rc == 0) {
+        rc = wc_ecc_import_unsigned(&key, x, y, (len == 96u) ? d : NULL,
+                                    ECC_SECP256R1);
+        if (rc == 0) {
+            rc = wh_Client_EccImportKey(gClient, &key, &keyId,
+                                        (whNvmFlags)flags, 0, NULL);
+        }
+        wc_ecc_free(&key);
+    }
+    if (rc == 0) {
+        ret = E_OK;
+    }
+    Crypto_Wipe(d, sizeof(d));
+    return ret;
+}
+
+Std_ReturnType Crypto_Wh_EccExportLe(whKeyId id, boolean withPrivate,
+                                     uint8* out, uint32* outLen)
+{
+    ecc_key  key;
+    uint8    x[32];
+    uint8    y[32];
+    uint8    d[32];
+    word32   xl = 32;
+    word32   yl = 32;
+    word32   dl = 32;
+    int      rc;
+    Std_ReturnType ret = E_NOT_OK;
+
+    if ((out == NULL) || (outLen == NULL) || (gClient == NULL)) {
+        return E_NOT_OK;
+    }
+    rc = wc_ecc_init_ex(&key, NULL, INVALID_DEVID);
+    if (rc != 0) {
+        return E_NOT_OK;
+    }
+    rc = wh_Client_EccExportKey(gClient, id, &key, 0, NULL);
+    if (rc == 0) {
+        rc = wc_ecc_export_public_raw(&key, x, &xl, y, &yl);
+    }
+    if ((rc == 0) && withPrivate) {
+        rc = wc_ecc_export_private_only(&key, d, &dl);
+    }
+    wc_ecc_free(&key);
+    if ((rc == 0) && (xl == 32u) && (yl == 32u) && (!withPrivate || (dl == 32u))) {
+        Crypto_Wh_Reverse(x, 32);
+        Crypto_Wh_Reverse(y, 32);
+        memcpy(out, x, 32);
+        memcpy(&out[32], y, 32);
+        *outLen = 64u;
+        if (withPrivate) {
+            Crypto_Wh_Reverse(d, 32);
+            memcpy(&out[64], d, 32);
+            *outLen = 96u;
+        }
+        ret = E_OK;
+    }
+    else if (rc != 0) {
+        ret = Crypto_Wh_MapError(rc);
+    }
+    Crypto_Wipe(d, sizeof(d));
+    return ret;
 }

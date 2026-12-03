@@ -57,4 +57,16 @@ whKeyId Crypto_Wh_KeyId(uint32 cryptoKeyId, uint8 slot);
  * WH_AM26XX_PORTKEY_DEVWRAP), the KEK for RA/WA_ENCRYPTED elements */
 whKeyId Crypto_Wh_WrapKeyId(void);
 
+/* ECC P-256 key material, little-endian (SWS_Crypto_00190/00191): 64 bytes
+ * = public X|Y, 96 bytes = X|Y|d. Each 32-byte field is byte-reversed to the
+ * big-endian form wolfCrypt uses. Import caches the key in the HSM under id
+ * (client view) with the given wolfHSM flags. */
+Std_ReturnType Crypto_Wh_EccImportLe(const uint8* le, uint32 len, whKeyId id,
+                                     uint32 flags);
+
+/* Export an HSM ECC P-256 key as little-endian X|Y (withPrivate FALSE, 64
+ * bytes) or X|Y|d (TRUE, 96 bytes); out must hold 96 bytes */
+Std_ReturnType Crypto_Wh_EccExportLe(whKeyId id, boolean withPrivate,
+                                     uint8* out, uint32* outLen);
+
 #endif /* !CRYPTO_WH_H_ */

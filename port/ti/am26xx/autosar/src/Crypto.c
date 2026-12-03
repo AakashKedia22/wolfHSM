@@ -94,6 +94,11 @@ void Crypto_Init(void)
         return;
     }
 
+    if (Crypto_Counter_Init() != E_OK) {
+        Crypto_DetError(CRYPTO_SID_INIT, CRYPTO_E_INIT_FAILED);
+        return;
+    }
+
     gInitialized = TRUE;
 }
 
