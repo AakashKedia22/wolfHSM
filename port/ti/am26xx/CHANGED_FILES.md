@@ -69,3 +69,12 @@ Branch `wolfHSM-integration-edits` of the wolfSSL fork (one commit on top of
 | `wolfcrypt/src/port/ti-am26xx/ti-aes.c` | changed | `wc_AesInit_Id`, `wc_AesInit_Label` and `wc_local_CmacUpdateAes` (helpers that `aes.c` provides when it is not replaced). |
 | `wolfcrypt/src/port/ti-am26xx/ti-gcm.c` | changed | `wc_local_AesGcmCheckTagSz`. |
 | `wolfcrypt/src/port/ti-am26xx/ti-ecc.c` | changed | `tiEccCheckPub` (public key check for `EC_CHECK_PUB_KEY`); verify with a private-only key via `wc_ecc_make_pub_ex`. |
+
+## AUTOSAR Crypto Driver
+
+The AUTOSAR driver (`autosar/`, `mcu/wh_am26xx_autosar_demo.c`) needs no change
+in TIFS, the MCU+ SDK or wolfSSL beyond the files listed above.
+
+The HSM image must be rebuilt from the TIFS-files repository to pick up the
+keyring fix in `tifs/wh_am26xx_keyring.c` (zero-length NVM objects, commit
+`fa35889`). Without it, the keyring export fails once a wolfHSM counter exists.

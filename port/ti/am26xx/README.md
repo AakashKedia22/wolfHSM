@@ -236,6 +236,11 @@ objects into one image, and the R5F writes that image as one entry.
 - SHE keys and SHE counters are NVM objects, so they go into the keyring too. A
   SHE key loaded in one boot is usable after a reset, with its counter, and needs
   no new M1-M5 load (verified on the board, see SHE key persistence under Smoke test).
+- wolfHSM counters are NVM objects of length 0: the value is in the metadata.
+  The keyring export and import handle zero-length objects (commit `fa35889`),
+  so counters go into the keyring and keep their value across a reset. Before
+  this fix an export with any counter present failed. The HSM image must be
+  rebuilt to get the fix.
 
 Sealed image:
 
@@ -416,7 +421,7 @@ All files are in `port/ti/am26xx/`.
 | `tifs/wh_am26xx_hsmrt.h` | Extension RAM macro (`WH_AM26XX_EXT_RAM`) and the internal helper prototypes of the HSMRt side. |
 | `tifs/wh_am26xx_devkey.c`, `tifs/wh_am26xx_devkey.h` | Device key derivation (KEK through the TIFS KDF) and the extension RAM firewall setup. |
 | `tifs/wh_am26xx_keyload.{c,h}` | HSM reader: at boot, checks the OSPI blob store and imports the keyring entry into the NVM. |
-| `tifs/wh_am26xx_keyring.{c,h}` | Keyring: NVM change count, export (seal all NVM objects under the storage key) and import (verify and decrypt). |
+| `tifs/wh_am26xx_keyring.{c,h}` | Keyring: NVM change count, export (seal all NVM objects under the storage key) and import (verify and decrypt). Zero-length NVM objects (wolfHSM counters) are included. |
 | `tifs/wh_am26xx_heap.c` | Extension RAM clearing, and the wolfCrypt heap (`XMALLOC`/`XFREE`/`XREALLOC`) on TI `HeapP`. |
 | `tifs/user_settings.h` | wolfCrypt settings of the HSM server: TI port offloads (`WH_AM26XX_HW_CRYPTO`), TRNG seed, `XMALLOC_USER`. |
 | `tifs/wolfcrypt_shadow/` | Empty `wolfcrypt/src/port/ti/ti-ccm.c` and `ti-hash.c`, ahead of wolfSSL on the include path: `wc_port.c` includes those TM4C port files when `WOLFSSL_TI_CRYPT` is set. |
@@ -432,6 +437,8 @@ All files are in `port/ti/am26xx/`.
 | `mcu/wh_am26xx_blobstore.{c,h}` | R5F writer for the OSPI blob store (`Init`, `Put`, `Commit`, `KeyringPersist`, ...). Uses only the `ospi_flash_diag` driver calls. |
 | `mcu/wh_am26xx_client_test.c` | Smoke test run from the MCU+ SDK HSM client example, and the `_ShePersistChecks` step in `shepersist` mode. |
 | `mcu/wh_am26xx_test_suite.c` | Full test suite: misc and server groups on the R5F, client group against the HSM. |
+| `mcu/wh_am26xx_autosar_demo.c` | Board demo of the AUTOSAR Crypto Driver (`WOLFHSM_TEST=autosar`): runs the driver test table and the two-boot key 0 check. |
+| `autosar/` | AUTOSAR CP R4.3.1 Crypto Driver over wolfHSM: `include/`, `src/`, `cfg/` (driver and demo configuration), `test/host/` (host tests). See `autosar/README.md` and `autosar/COVERAGE.md`. |
 | `mcu/wh_am26xx_printf.h` | Prototype of the test suite printf, force-included into the suite build. |
 | `mcu/wolfhsm_client.mak` | Makefile fragment added to the MCU+ SDK HSM client example with `WOLFHSM_PATH`. Selects smoke, suite or shepersist, sources, defines, the test exclusion list (`WH_TEST_EXCLUDE`), and the linker script. |
 | `mcu/linker_wh_test.cmd` | Linker script for the suite build: OCRAM bank 0 for the test, code and heap in banks 4-5. |
@@ -518,7 +525,9 @@ Build order:
    ```
 
    `WOLFHSM_TEST` is `smoke` by default. Set it to `suite` for the full test
-   suite, or `shepersist` for the SHE persistence check (run it in two boots).
+   suite, `shepersist` for the SHE persistence check (run it in two boots), or
+   `autosar` for the AUTOSAR Crypto Driver demo (see AUTOSAR Crypto Driver
+   below).
 
 Make variables:
 
@@ -533,13 +542,13 @@ Make variables:
 | `WH_HW_CRYPTO` | TIFS | `yes` | Hardware AES/ECC/TRNG through the wolfSSL TI AM26xx port, and RSA with `WH_RSA=yes`; `no` for software wolfCrypt. |
 | `WH_RSA` | TIFS, client | `no` | `yes`: RSA-2048 on the PKA. `no`: `NO_RSA` and `NO_CERTS`. Must match in both builds. |
 | `WH_SHE` | TIFS, client | `yes` | `yes`: AutoSAR SHE (`WOLFHSM_CFG_SHE_EXTENSION`). Must match in both builds. |
-| `WH_SHE_TEST` | TIFS, client | `no` (TIFS); `yes` in the client with `WOLFHSM_TEST=suite` or `shepersist` | Test only: SHE key pre-programming and a settable UID. Never production. |
+| `WH_SHE_TEST` | TIFS, client | `no` (TIFS); `yes` in the client with `WOLFHSM_TEST=suite`, `shepersist` or `autosar` | Test only: SHE key pre-programming and a settable UID. Never production. |
 | `WH_HSMRT_CODE_DATA_SIZE` | TIFS | `(200*1024)`; `(196*1024)` with `WH_RSA=yes`; `(204*1024)` without HW crypto | HSM RAM for code and data. |
 | `WH_HSMRT_HEAP_SIZE` | TIFS | `2048` | HSMRt malloc heap. |
 | `WH_LIB_OPT` | TIFS | `-Oz` | Optimisation for the wolfCrypt, wolfHSM and TI port objects. |
 | `WH_EXTRA_DEFINES` | TIFS | empty | Extra defines for experiments, e.g. `-DWOLF_CRYPTO_CB_ONLY_ECC`. |
-| `WOLFHSM_TEST` | client | `smoke` | `smoke` (client smoke test only), `suite` (full test suite) or `shepersist` (smoke test plus the two-boot SHE key persistence check, see Smoke test). |
-| `WH_CLIENT_EXTRA_DEFINES` | client | empty | Extra defines for the client build, e.g. the keyring test switches (see Debug aids). |
+| `WOLFHSM_TEST` | client | `smoke` | `smoke` (client smoke test only), `suite` (full test suite), `shepersist` (smoke test plus the two-boot SHE key persistence check, see Smoke test) or `autosar` (AUTOSAR Crypto Driver test table, see AUTOSAR Crypto Driver). |
+| `WH_CLIENT_EXTRA_DEFINES` | client | empty | Extra defines for the client build, e.g. the keyring test switches and `WH_AM26XX_AUTOSAR_CLEAN` (see Debug aids). |
 
 Gotchas:
 
@@ -710,6 +719,21 @@ R5F memory layout for the suite (`mcu/linker_wh_test.cmd`):
 - Suite app: `OCRAM_HI` 0xe05c8 used of 1 MB. The keyring persist path uses a
   static 8 KB buffer.
 
+### AUTOSAR Crypto Driver
+
+`WOLFHSM_TEST=autosar` runs the AUTOSAR Crypto Driver test table (63 of the 64
+host tests) on the board, against the HSM. The driver, its demo configuration
+and the board demo are in `autosar/` and `mcu/wh_am26xx_autosar_demo.c`. See
+[autosar/README.md](../autosar/README.md) for the driver, the build and host
+test steps, the board steps, and the vendor decisions. Coverage and test
+results are in [autosar/COVERAGE.md](../autosar/COVERAGE.md).
+
+Run order with the wolfHSM suite. The demo and the suite share one HSM NVM and
+one OSPI keyring. The suite expects counter 1 to be absent, so after a demo run
+do one demo boot with `WH_CLIENT_EXTRA_DEFINES=-DWH_AM26XX_AUTOSAR_CLEAN`
+(see Debug aids) before the suite. The first suite boot after that may report
+the keyring check once.
+
 ### Debug aids
 
 Test switches, passed as defines in `WH_CLIENT_EXTRA_DEFINES`, for bisecting a
@@ -717,6 +741,7 @@ failure:
 
 | Switch | Effect |
 |---|---|
+| `WH_AM26XX_AUTOSAR_CLEAN` | `WOLFHSM_TEST=autosar` only. Destroys the secure counters before the keyring is exported, so the wolfHSM suite finds counter 1 absent. Use it on the demo boot that precedes a suite run. |
 | `WH_AM26XX_NO_KEYRING_TEST` | Leaves out the keyring steps. |
 | `WH_AM26XX_KEYRING_TEST_SKIP` | Links the keyring step but does not run it (prints SKIP). |
 | `WH_AM26XX_KR_SKIP_PERSIST` | Makes every persist a no-op. |
