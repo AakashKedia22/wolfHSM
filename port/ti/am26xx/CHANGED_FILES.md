@@ -42,15 +42,16 @@ Not carried over: `imports.mak` (machine paths; set `TIFS_PATH` and
 
 Branch `add-ti-am26xx-device` of the fork
 [AakashKedia22/mcu_plus_sdk_am263px](https://github.com/AakashKedia22/mcu_plus_sdk_am263px/tree/add-ti-am26xx-device),
-on the SDK nightly 2026-11-04 (`b271c5094`), except `hsmRtImg.h`, which is
-built from TIFS and stays local.
+on the SDK nightly 2026-11-04 (`b271c5094`). `hsmRtImg.h` (built from TIFS)
+was pushed on 2026-12-03 at the owner's decision, despite the TIFS licence
+limits on distributing binaries.
 
 | File | Status | Change |
 |---|---|---|
 | `source/security/security_common/drivers/hsmclient/hsmclient.c` | changed | `HsmClient_WolfHsmService()`: request CRC, cache maintenance, physical addresses through the driver host buffer, response struct and payload CRC checks. |
 | `source/security/security_common/drivers/hsmclient/hsmclient.h` | changed | `WolfHsmServiceReq_t` (same layout as the TIFS router), `HSM_WOLFHSM_SVC_ID_*`, `HSM_WOLFHSM_ERR_*`, `HsmClient_WolfHsmService()` prototype. |
 | `source/security/security_common/drivers/hsmclient/hsmclient_msg.h` | changed | `HSM_MSG_WOLFHSM_SERVICE` (`0xA002`). |
-| `source/security/security_common/drivers/hsmclient/soc/am263px/hsmRtImg.h` | generated, local only | HSMRt image with the wolfHSM service, written by `make install` of the HSMRt build. Not on the fork. |
+| `source/security/security_common/drivers/hsmclient/soc/am263px/hsmRtImg.h` | generated, on the fork (`d7d4ff55a`) | HSMRt image with the wolfHSM service (HS-SE, `WH_SHE_TEST=yes`, keyring fix), written by `make install` of the HSMRt build. |
 | `examples/drivers/hsmclient/hsm_services/am263px-cc/r5fss0-0_nortos/ti-arm-clang/makefile` | changed | Includes `port/ti/am26xx/mcu/wolfhsm_client.mak` when `WOLFHSM_PATH` is set. |
 | `examples/drivers/hsmclient/hsm_services/hsm_client_app.c` | changed | Runs `wh_Am26xx_ClientTest()` instead of the demo when `WH_AM26XX_CLIENT_TEST` is defined. |
 | `examples/drivers/hsmclient/hsm_services/am263px-cc/r5fss0-0_nortos/example.syscfg` | changed | OSPI0, 1S-1S-1S, direct access (DAC) enabled, for the R5F blob store writer. |
