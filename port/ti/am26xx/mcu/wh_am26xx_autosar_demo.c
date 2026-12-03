@@ -170,6 +170,12 @@ int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client)
     ct_EvictDriverKeys();
     Crypto_Wh_SetClient(client);
     Crypto_Init();
+    {
+        uint32_t c1 = 0;
+        int      cr = wh_Client_CounterRead(client, 1u, &c1);
+
+        CT_PRINTF("[autosar] counter1 at boot: %u (rc %d)\n", (unsigned)c1, cr);
+    }
     restored = (Crypto_IsInitialized() == TRUE) && key0Matches();
     Crypto_DeInit(); /* the table starts from the uninitialised driver */
     CT_PRINTF("[autosar] key0 restored: %s\n", restored ? "yes" : "no");
@@ -177,10 +183,9 @@ int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client)
     failed = ct_RunAll();
 
     /* Leave the HSM clean and key 0 provisioned, on every boot: the tests put
-     * SHE keys, counters and test data in the HSM NVM, none of which should
-     * reach the OSPI keyring (SHE keys carry update counters, and the HSM
-     * keyring export cannot seal a zero-length NVM object, which a wolfHSM
-     * counter is). Then key 0 is set to its pattern, validated, and the
+     * SHE keys (with update counters) and test data in the HSM NVM, which
+     * should not reach the OSPI keyring. The secure counters stay. Then key 0
+     * is set to its pattern, validated, and the
      * keyring is exported and committed for the next boot after a POR. */
     {
         int rc = -1;
@@ -198,9 +203,14 @@ int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client)
             }
         }
 #endif
-        for (i = 0; i < (int)Crypto_Config.numSecureCounters; i++) {
-            (void)wh_Client_CounterDestroy(
-                client, (whNvmId)Crypto_Config.secureCounterIds[i]);
+        /* the secure counters are NVM objects and stay: they must survive
+         * the reset with their value */
+        {
+            uint32_t c1 = 0;
+            int      cr = wh_Client_CounterRead(client, 1u, &c1);
+
+            CT_PRINTF("[autosar] counter1 final: %u (rc %d)\n", (unsigned)c1,
+                      cr);
         }
         key0Pattern(k0);
         if ((Crypto_KeyElementSet(0u, CRYPTO_KE_CIPHER_KEY, k0, sizeof(k0)) ==
