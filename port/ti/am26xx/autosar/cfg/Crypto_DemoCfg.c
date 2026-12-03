@@ -27,6 +27,30 @@
 
 /* Object 0: synchronous only (queueSize 0) */
 static const Crypto_PrimitiveCfgType gObj0Primitives[] = {
+    {CRYPTO_HASH, CRYPTO_ALGOFAM_SHA2_224, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_HASH, CRYPTO_ALGOFAM_SHA2_256, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_HASH, CRYPTO_ALGOFAM_SHA2_384, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_HASH, CRYPTO_ALGOFAM_SHA2_512, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_NOT_SET},
+    {CRYPTO_MACGENERATE, CRYPTO_ALGOFAM_AES, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_CMAC},
+    {CRYPTO_MACVERIFY, CRYPTO_ALGOFAM_AES, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_CMAC},
+    {CRYPTO_MACGENERATE, CRYPTO_ALGOFAM_SHA2_256, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_HMAC},
+    {CRYPTO_MACGENERATE, CRYPTO_ALGOFAM_SHA2_384, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_HMAC},
+    {CRYPTO_MACGENERATE, CRYPTO_ALGOFAM_SHA2_512, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_HMAC},
+    {CRYPTO_MACVERIFY, CRYPTO_ALGOFAM_SHA2_256, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_HMAC},
+    {CRYPTO_MACVERIFY, CRYPTO_ALGOFAM_SHA2_384, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_HMAC},
+    {CRYPTO_MACVERIFY, CRYPTO_ALGOFAM_SHA2_512, CRYPTO_ALGOFAM_NOT_SET,
+     CRYPTO_ALGOMODE_HMAC},
     {CRYPTO_RANDOMGENERATE, CRYPTO_ALGOFAM_RNG, CRYPTO_ALGOFAM_NOT_SET,
      CRYPTO_ALGOMODE_NOT_SET},
 };
@@ -84,6 +108,10 @@ static const Crypto_KeyElementCfgType gKeygenSymElems[] = {
        1u),
 };
 
+static const Crypto_KeyElementCfgType gHmacElems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
+};
+
 #define KT(arr) {(arr), (uint32)(sizeof(arr) / sizeof((arr)[0]))}
 static const Crypto_KeyTypeCfgType gKtAes128       = KT(gAes128Elems);
 static const Crypto_KeyTypeCfgType gKtAes128Exp    = KT(gAes128ExpElems);
@@ -93,6 +121,7 @@ static const Crypto_KeyTypeCfgType gKtEccP256Pub   = KT(gEccP256PubElems);
 static const Crypto_KeyTypeCfgType gKtKeyexP256    = KT(gKeyexP256Elems);
 static const Crypto_KeyTypeCfgType gKtKdf          = KT(gKdfElems);
 static const Crypto_KeyTypeCfgType gKtKeygenSym    = KT(gKeygenSymElems);
+static const Crypto_KeyTypeCfgType gKtHmac         = KT(gHmacElems);
 
 static const Crypto_KeyCfgType gKeys[] = {
     {0u, &gKtAes128, 0u},
@@ -104,6 +133,7 @@ static const Crypto_KeyCfgType gKeys[] = {
     {6u, &gKtKdf, 0u},
     {7u, &gKtKeygenSym, 0u},
     {8u, &gKtKeyexP256, 0u},
+    {9u, &gKtHmac, 0u},
 };
 
 const Crypto_ConfigType Crypto_Config = {

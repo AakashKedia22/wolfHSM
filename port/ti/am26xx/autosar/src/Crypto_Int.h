@@ -70,8 +70,10 @@ typedef struct Crypto_ObjCtxType {
         Cmac      cmac;
         Aes       aes;
     } u;
-    uint8  buf[CRYPTO_WH_ONESHOT_MAX];
-    uint32 bufLen;
+    uint8   buf[CRYPTO_WH_ONESHOT_MAX];
+    uint32  bufLen;
+    whKeyId hsmKeyId;  /* wolfHSM key of the job (one-shot primitives) */
+    uint8   hashType;  /* wolfCrypt hash type (HMAC) */
 } Crypto_ObjCtxType;
 
 #define CRYPTO_MAX_OBJECTS 2u
@@ -80,6 +82,11 @@ typedef Std_ReturnType (*Crypto_PrimFn)(Crypto_ObjCtxType*, Crypto_JobType*);
 
 /* Primitive entry points, one per service (src/Crypto_Prim_*.c) */
 Std_ReturnType Crypto_Prim_Random(Crypto_ObjCtxType* ctx, Crypto_JobType* job);
+Std_ReturnType Crypto_Prim_Hash(Crypto_ObjCtxType* ctx, Crypto_JobType* job);
+Std_ReturnType Crypto_Prim_MacGenerate(Crypto_ObjCtxType* ctx,
+                                       Crypto_JobType*    job);
+Std_ReturnType Crypto_Prim_MacVerify(Crypto_ObjCtxType* ctx,
+                                     Crypto_JobType*    job);
 
 /* Free wolfCrypt state, zero the buffer and the context fields */
 void Crypto_Job_Reset(Crypto_ObjCtxType* ctx);
@@ -107,6 +114,12 @@ Std_ReturnType Crypto_Key_Check(uint32 cryptoKeyId);
  * is unknown or not HSM-resident */
 Std_ReturnType Crypto_Key_HsmId(uint32 cryptoKeyId, uint32 elementId,
                                 whKeyId* out);
+
+/* Key of a job for use by a primitive: the key must exist (else DET
+ * CRYPTO_E_PARAM_HANDLE), be valid (CRYPTO_E_KEY_NOT_VALID) and have the HSM
+ * element written (CRYPTO_E_KEY_NOT_AVAILABLE); returns its wolfHSM key ID */
+Std_ReturnType Crypto_Key_Use(uint32 cryptoKeyId, uint32 elementId,
+                              whKeyId* out);
 
 /* RAM-resident element data and current length; CRYPTO_E_KEY_NOT_AVAILABLE if
  * never written, E_NOT_OK if unknown or not RAM-resident */

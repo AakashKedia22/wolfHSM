@@ -75,6 +75,45 @@ typedef struct {
     ct_fn       fn;
 } ct_case;
 
+/* ---- job construction helpers (Crypto_JobType has const members) ---- */
+
+#define CT_JPI(name, resLen, svc, fam, sec, klen, md)                        \
+    static const Crypto_PrimitiveInfoType name##_pi = {                      \
+        (resLen), (svc), {(fam), (sec), (klen), (md)}};                      \
+    static const Crypto_JobPrimitiveInfoType name = {                        \
+        0u, &name##_pi, 0u, 0u, CRYPTO_PROCESSING_SYNC, FALSE}
+
+static inline const Crypto_JobInfoType* ct_Info(uint32 id)
+{
+    static const Crypto_JobInfoType t[8] = {{0u, 0u}, {1u, 0u}, {2u, 0u},
+                                            {3u, 0u}, {4u, 0u}, {5u, 0u},
+                                            {6u, 0u}, {7u, 0u}};
+    return &t[id & 7u];
+}
+
+static inline void ct_InitJob(Crypto_JobType* job, uint32 jobId,
+                              const Crypto_JobPrimitiveInfoType* jpi,
+                              uint32 keyId, Crypto_OperationModeType mode)
+{
+    Crypto_JobType j = {jobId & 7u, CRYPTO_JOBSTATE_IDLE, {0}, jpi,
+                        ct_Info(jobId), keyId};
+
+    memcpy((void*)job, &j, sizeof(j)); /* const members: init only */
+    job->jobPrimitiveInputOutput.mode = mode;
+}
+
+static inline int ct_Hex(const char* hex, uint8* out, uint32 maxLen)
+{
+    uint32 n = 0;
+    while (hex[0] != '\0' && hex[1] != '\0' && n < maxLen) {
+        unsigned v;
+        sscanf(hex, "%2x", &v);
+        out[n++] = (uint8)v;
+        hex += 2;
+    }
+    return (int)n;
+}
+
 /* Harness access (crypto_test_main.c) */
 #include "wolfhsm/wh_client.h"
 #include "wolfhsm/wh_server.h"
@@ -111,5 +150,16 @@ void test_copy_denied(void);
 void test_copy_allowed(void);
 void test_key_dets(void);
 void test_persist_restore(void);
+void test_sha256_abc(void);
+void test_hash_stream_1byte(void);
+void test_hash_truncate(void);
+void test_hash_small_buffer(void);
+void test_sha384_sha512_sha224_kat(void);
+void test_cmac_rfc4493_ex2(void);
+void test_hmac_rfc4231_tc1(void);
+void test_hmac_oversize(void);
+void test_mac_verify(void);
+void test_cancel_streaming_hash(void);
+void test_busy_object(void);
 
 #endif /* !CRYPTO_TEST_H_ */

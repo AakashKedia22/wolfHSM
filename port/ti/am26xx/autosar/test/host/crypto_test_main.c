@@ -305,6 +305,17 @@ static const ct_case gCases[] = {
     {"test_copy_allowed", test_copy_allowed},
     {"test_key_dets", test_key_dets},
     {"test_persist_restore", test_persist_restore},
+    {"test_sha256_abc", test_sha256_abc},
+    {"test_hash_stream_1byte", test_hash_stream_1byte},
+    {"test_hash_truncate", test_hash_truncate},
+    {"test_hash_small_buffer", test_hash_small_buffer},
+    {"test_sha384_sha512_sha224_kat", test_sha384_sha512_sha224_kat},
+    {"test_cmac_rfc4493_ex2", test_cmac_rfc4493_ex2},
+    {"test_hmac_rfc4231_tc1", test_hmac_rfc4231_tc1},
+    {"test_hmac_oversize", test_hmac_oversize},
+    {"test_mac_verify", test_mac_verify},
+    {"test_cancel_streaming_hash", test_cancel_streaming_hash},
+    {"test_busy_object", test_busy_object},
 };
 
 int main(void)

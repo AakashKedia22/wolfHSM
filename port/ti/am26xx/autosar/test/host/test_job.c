@@ -34,7 +34,7 @@ static const Crypto_PrimitiveInfoType gRngPrim = {
 static const Crypto_PrimitiveInfoType gHashPrim = {
     32u,
     CRYPTO_HASH,
-    {CRYPTO_ALGOFAM_SHA2_256, CRYPTO_ALGOFAM_NOT_SET, 0u,
+    {CRYPTO_ALGOFAM_SHA3_256, CRYPTO_ALGOFAM_NOT_SET, 0u,
      CRYPTO_ALGOMODE_NOT_SET}};
 
 static const Crypto_JobPrimitiveInfoType gRngJpi =

@@ -35,6 +35,9 @@ static Crypto_ObjCtxType gCtx[CRYPTO_MAX_OBJECTS];
 /* Dispatch table indexed by Crypto_ServiceInfoType; NULL = not implemented
  * (filled in by the tasks that add the services) */
 static const Crypto_PrimFn gPrim[CRYPTO_SERVICE_COUNT] = {
+    [CRYPTO_HASH]           = Crypto_Prim_Hash,
+    [CRYPTO_MACGENERATE]    = Crypto_Prim_MacGenerate,
+    [CRYPTO_MACVERIFY]      = Crypto_Prim_MacVerify,
     [CRYPTO_RANDOMGENERATE] = Crypto_Prim_Random,
 };
 

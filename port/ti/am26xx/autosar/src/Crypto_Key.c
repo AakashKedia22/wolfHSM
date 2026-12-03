@@ -143,15 +143,20 @@ static uint32 elemHsmFlags(const Crypto_KeyElementCfgType* cfg)
 
 /* ---- init ---- */
 
-/* Does a key exist in the HSM keystore (cache or NVM)? A non-exportable key
- * answers ACCESS without releasing any byte. */
+/* Does a key exist in the HSM keystore (cache or NVM)? Probed with a
+ * wrap-export under the device key: the server checks existence and the
+ * export policy first (NOTFOUND / ACCESS for a non-exportable key) and only
+ * then wraps, so no plaintext key byte ever reaches the R5F (only a blob
+ * sealed by the device key, which is discarded). */
 static boolean hsmKeyExists(whKeyId id)
 {
     uint8    tmp[CRYPTO_KEY_TMP_SIZE];
     uint16_t sz = (uint16_t)sizeof(tmp);
     int      rc;
 
-    rc = wh_Client_KeyExport(Crypto_Wh_Client(), id, NULL, 0, tmp, &sz);
+    rc = wh_Client_KeyWrapExport(Crypto_Wh_Client(), WC_CIPHER_AES_GCM, id,
+                                 WH_KEYTYPE_CRYPTO, Crypto_Wh_WrapKeyId(), tmp,
+                                 &sz);
     Crypto_Wipe(tmp, (uint32)sizeof(tmp));
     return (boolean)((rc == WH_ERROR_OK) || (rc == WH_ERROR_ACCESS));
 }
@@ -249,6 +254,23 @@ Std_ReturnType Crypto_Key_HsmId(uint32 cryptoKeyId, uint32 elementId,
     }
     *out = elemHsmId(ki, elementId);
     return E_OK;
+}
+
+Std_ReturnType Crypto_Key_Use(uint32 cryptoKeyId, uint32 elementId,
+                              whKeyId* out)
+{
+    Std_ReturnType ret;
+    uint32         ki;
+
+    if (!findKey(cryptoKeyId, &ki)) {
+        Crypto_DetError(CRYPTO_SID_PROCESSJOB, CRYPTO_E_PARAM_HANDLE);
+        return E_NOT_OK;
+    }
+    ret = Crypto_Key_Check(cryptoKeyId);
+    if (ret != E_OK) {
+        return ret;
+    }
+    return Crypto_Key_HsmId(cryptoKeyId, elementId, out);
 }
 
 Std_ReturnType Crypto_Key_Ram(uint32 cryptoKeyId, uint32 elementId,
