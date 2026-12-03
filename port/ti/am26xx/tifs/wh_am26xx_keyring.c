@@ -163,7 +163,12 @@ int wh_Am26xx_KeyringExport(whServerContext* server, uint32_t* size,
         if (rc == WH_ERROR_OK) {
             memcpy(&g_plain[pos], &meta, KR_META_SZ);
             pos += KR_META_SZ;
-            rc = wh_Nvm_Read(server->nvm, id, 0, meta.len, &g_plain[pos]);
+            /* A zero-length object (a wolfHSM counter keeps its value in the
+             * metadata) has no data: the NVM read rejects offset 0 of an empty
+             * object, so there is nothing to read */
+            if (meta.len > 0) {
+                rc = wh_Nvm_Read(server->nvm, id, 0, meta.len, &g_plain[pos]);
+            }
             memset(&g_plain[pos + meta.len], 0,
                    KR_PAD4((uint32_t)meta.len) - meta.len);
             pos += KR_PAD4((uint32_t)meta.len);
@@ -263,7 +268,8 @@ int wh_Am26xx_KeyringImport(whNvmContext* nvm, const uint8_t* image,
             rc = WH_ERROR_BADARGS;
             break;
         }
-        rc = wh_Nvm_AddObject(nvm, &meta, meta.len, &g_plain[pos]);
+        rc = wh_Nvm_AddObject(nvm, &meta, meta.len,
+                              (meta.len > 0) ? &g_plain[pos] : NULL);
         pos += KR_PAD4((uint32_t)meta.len);
         if (rc == WH_ERROR_OK) {
             n++;
