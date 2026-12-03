@@ -89,7 +89,10 @@ void Crypto_Init(void)
         Crypto_DetError(CRYPTO_SID_INIT, CRYPTO_E_INIT_FAILED);
         return;
     }
-    /* Key state is initialised here (Task 3) */
+    if (Crypto_Key_Init() != E_OK) {
+        Crypto_DetError(CRYPTO_SID_INIT, CRYPTO_E_INIT_FAILED);
+        return;
+    }
 
     gInitialized = TRUE;
 }

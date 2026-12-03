@@ -36,6 +36,8 @@
 #include <wolfssl/wolfcrypt/cmac.h>
 #include <wolfssl/wolfcrypt/aes.h>
 
+#include "wolfhsm/wh_keyid.h"
+
 /* Report a development error / runtime error of this module */
 void Crypto_DetError(uint8 apiId, uint8 errorId);
 void Crypto_DetRuntime(uint8 apiId, uint8 errorId);
@@ -84,5 +86,31 @@ void Crypto_Job_Reset(Crypto_ObjCtxType* ctx);
 
 /* Set up job state (Crypto_Init) */
 Std_ReturnType Crypto_Job_Init(void);
+
+/* ---- Key store (src/Crypto_Key.c) ---- */
+
+/* Limits of the static key tables */
+#define CRYPTO_MAX_KEYS          32u
+#define CRYPTO_MAX_KEY_ELEMENTS  8u
+#define CRYPTO_KEY_RAM_POOL      2048u
+
+/* Set up key state: RAM elements get their init value, persistent HSM
+ * elements found in the HSM keystore are marked present (Crypto_Init) */
+Std_ReturnType Crypto_Key_Init(void);
+
+/* E_OK for a valid key, CRYPTO_E_KEY_NOT_VALID if invalid (SWS_Crypto_00039),
+ * E_NOT_OK for an unknown key */
+Std_ReturnType Crypto_Key_Check(uint32 cryptoKeyId);
+
+/* wolfHSM key ID (client view) of an HSM-resident element;
+ * CRYPTO_E_KEY_NOT_AVAILABLE if never written, E_NOT_OK if the key or element
+ * is unknown or not HSM-resident */
+Std_ReturnType Crypto_Key_HsmId(uint32 cryptoKeyId, uint32 elementId,
+                                whKeyId* out);
+
+/* RAM-resident element data and current length; CRYPTO_E_KEY_NOT_AVAILABLE if
+ * never written, E_NOT_OK if unknown or not RAM-resident */
+Std_ReturnType Crypto_Key_Ram(uint32 cryptoKeyId, uint32 elementId,
+                              uint8** data, uint32* len);
 
 #endif /* !CRYPTO_INT_H_ */

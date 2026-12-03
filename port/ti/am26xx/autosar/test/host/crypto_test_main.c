@@ -291,6 +291,20 @@ static const ct_case gCases[] = {
     {"test_zero_output_len", test_zero_output_len},
     {"test_async_rejected", test_async_rejected},
     {"test_cancel_unknown", test_cancel_unknown},
+    {"test_set_get_ram_iv", test_set_get_ram_iv},
+    {"test_key_invalid_after_set", test_key_invalid_after_set},
+    {"test_get_denied_element", test_get_denied_element},
+    {"test_get_exportable", test_get_exportable},
+    {"test_get_not_available", test_get_not_available},
+    {"test_wrapped_roundtrip", test_wrapped_roundtrip},
+    {"test_size_mismatch", test_size_mismatch},
+    {"test_write_denied", test_write_denied},
+    {"test_init_value", test_init_value},
+    {"test_ids_get", test_ids_get},
+    {"test_copy_denied", test_copy_denied},
+    {"test_copy_allowed", test_copy_allowed},
+    {"test_key_dets", test_key_dets},
+    {"test_persist_restore", test_persist_restore},
 };
 
 int main(void)

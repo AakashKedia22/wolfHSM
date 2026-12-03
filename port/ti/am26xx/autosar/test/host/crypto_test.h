@@ -97,5 +97,19 @@ void test_null_output_len(void);
 void test_zero_output_len(void);
 void test_async_rejected(void);
 void test_cancel_unknown(void);
+void test_set_get_ram_iv(void);
+void test_key_invalid_after_set(void);
+void test_get_denied_element(void);
+void test_get_exportable(void);
+void test_get_not_available(void);
+void test_wrapped_roundtrip(void);
+void test_size_mismatch(void);
+void test_write_denied(void);
+void test_init_value(void);
+void test_ids_get(void);
+void test_copy_denied(void);
+void test_copy_allowed(void);
+void test_key_dets(void);
+void test_persist_restore(void);
 
 #endif /* !CRYPTO_TEST_H_ */

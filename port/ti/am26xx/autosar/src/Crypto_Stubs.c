@@ -19,8 +19,7 @@
 /*
  * port/ti/am26xx/autosar/src/Crypto_Stubs.c
  *
- * Weak default Det implementation recording the last error for tests, and
- * temporary stubs for services implemented in later tasks.
+ * Weak default Det implementation recording the last error for tests.
  */
 
 #include "Crypto_Int.h"
@@ -58,15 +57,4 @@ Det_ReportRuntimeError(uint16 ModuleId, uint8 InstanceId, uint8 ApiId,
     Det_LastRuntimeApiId   = ApiId;
     Det_LastRuntimeErrorId = ErrorId;
     return E_OK;
-}
-
-/* Replaced by src/Crypto_Key.c in Task 3 */
-Std_ReturnType Crypto_KeySetValid(uint32 cryptoKeyId)
-{
-    (void)cryptoKeyId;
-    if (!Crypto_IsInitialized()) {
-        Crypto_DetError(CRYPTO_SID_KEYSETVALID, CRYPTO_E_UNINIT);
-        return E_NOT_OK;
-    }
-    return E_NOT_OK;
 }

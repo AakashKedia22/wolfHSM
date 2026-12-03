@@ -36,9 +36,79 @@ static const Crypto_DriverObjectCfgType gObjects[] = {
      (uint32)(sizeof(gObj0Primitives) / sizeof(gObj0Primitives[0]))},
 };
 
+/* ---- Key elements and key types ---- */
+#define KE(id, ra, wa, size, partial, persist, init, initLen)                \
+    {(id), (ra), (wa), (size), (partial), (persist),                         \
+     CRYPTO_KE_FORMAT_BIN_OCTET, (init), (initLen)}
+
+static const uint8 gInitZero  = 0x00u;
+static const uint8 gInitOne   = 0x01u;
+
+static const Crypto_KeyElementCfgType gAes128Elems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 16u, FALSE, TRUE, NULL, 0u),
+    KE(5u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 16u, TRUE, FALSE, NULL, 0u),
+};
+static const Crypto_KeyElementCfgType gAes128ExpElems[] = {
+    KE(1u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 16u, FALSE, FALSE, NULL, 0u),
+};
+static const Crypto_KeyElementCfgType gAes128WrapElems[] = {
+    KE(1u, CRYPTO_RA_ENCRYPTED, CRYPTO_WA_ENCRYPTED, 16u, FALSE, FALSE, NULL,
+       0u),
+};
+static const Crypto_KeyElementCfgType gEccP256Elems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 96u, FALSE, FALSE, NULL, 0u),
+    KE(10u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 64u, FALSE, FALSE, NULL, 0u),
+};
+static const Crypto_KeyElementCfgType gEccP256PubElems[] = {
+    KE(1u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 64u, FALSE, FALSE, NULL, 0u),
+};
+static const Crypto_KeyElementCfgType gKeyexP256Elems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 32u, FALSE, FALSE, NULL, 0u),
+    KE(9u, CRYPTO_RA_INTERNAL, CRYPTO_WA_DENIED, 32u, FALSE, FALSE, NULL, 0u),
+    KE(10u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 64u, FALSE, FALSE, NULL, 0u),
+    KE(12u, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 1u, FALSE, FALSE, &gInitZero,
+       1u),
+    KE(5u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 16u, FALSE, FALSE, NULL, 0u),
+};
+static const Crypto_KeyElementCfgType gKdfElems[] = {
+    /* partial: HKDF input keying material is not a fixed size */
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
+    KE(13u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
+    KE(14u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 4u, FALSE, FALSE, NULL, 0u),
+    KE(15u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 1u, FALSE, FALSE, &gInitOne,
+       1u),
+};
+static const Crypto_KeyElementCfgType gKeygenSymElems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 16u, FALSE, FALSE, NULL, 0u),
+    KE(17u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 1u, FALSE, FALSE, &gInitZero,
+       1u),
+};
+
+#define KT(arr) {(arr), (uint32)(sizeof(arr) / sizeof((arr)[0]))}
+static const Crypto_KeyTypeCfgType gKtAes128       = KT(gAes128Elems);
+static const Crypto_KeyTypeCfgType gKtAes128Exp    = KT(gAes128ExpElems);
+static const Crypto_KeyTypeCfgType gKtAes128Wrap   = KT(gAes128WrapElems);
+static const Crypto_KeyTypeCfgType gKtEccP256      = KT(gEccP256Elems);
+static const Crypto_KeyTypeCfgType gKtEccP256Pub   = KT(gEccP256PubElems);
+static const Crypto_KeyTypeCfgType gKtKeyexP256    = KT(gKeyexP256Elems);
+static const Crypto_KeyTypeCfgType gKtKdf          = KT(gKdfElems);
+static const Crypto_KeyTypeCfgType gKtKeygenSym    = KT(gKeygenSymElems);
+
+static const Crypto_KeyCfgType gKeys[] = {
+    {0u, &gKtAes128, 0u},
+    {1u, &gKtAes128Exp, 0u},
+    {2u, &gKtAes128Wrap, 0u},
+    {3u, &gKtEccP256, 0u},
+    {4u, &gKtEccP256Pub, 0u},
+    {5u, &gKtKeyexP256, 0u},
+    {6u, &gKtKdf, 0u},
+    {7u, &gKtKeygenSym, 0u},
+    {8u, &gKtKeyexP256, 0u},
+};
+
 const Crypto_ConfigType Crypto_Config = {
     gObjects, (uint32)(sizeof(gObjects) / sizeof(gObjects[0])),
-    NULL, 0u, /* keys */
+    gKeys, (uint32)(sizeof(gKeys) / sizeof(gKeys[0])),
     NULL, 0u, /* secure counter IDs */
     0u        /* instanceId */
 };
