@@ -58,8 +58,8 @@ built from TIFS and stays local.
 
 ## wolfSSL (TI AM26xx port)
 
-Branch `ti-am26xx-wolfhsm` of the wolfSSL tree (TI AM26xx port on upstream
-wolfSSL); these changes are not committed yet.
+Branch `wolfHSM-integration-edits` of the wolfSSL fork (one commit on top of
+`ti-am26xx-wolfhsm`, the TI AM26xx port on upstream wolfSSL).
 
 | File | Status | Change |
 |---|---|---|

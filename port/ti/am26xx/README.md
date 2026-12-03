@@ -735,7 +735,22 @@ AM263Px LaunchPad (HS-SE), UART boot, 2026-11-25, with device keys and the OSPI
 keyring. HW crypto with callback-only ECC (`WOLF_CRYPTO_CB_ONLY_ECC`), `WH_RSA=no`,
 `WH_SHE=yes`, and the HSM image built with `WH_SHE_TEST=yes`. Each run is a POR and a UART load.
 
-Current, after the SheNoNvm exclusion:
+2026-12-03, with the HSMRt built from the separate TIFS-files repository over
+an unmodified TIFS tree (TIFS nightly 2026-11-04), wolfSSL branch
+`wolfHSM-integration-edits`, and the MCU+ SDK changes of the fork branch
+`add-ti-am26xx-device` (OSPI in 1S-1S-1S mode). `WOLFHSM_TEST=suite`, three
+consecutive POR + UART loads:
+
+| Boot | Key load at boot | Result |
+|---|---|---|
+| 1 | state 3, store seq 88, 1 loaded, 0 refused | 35 passed, 44 skipped, 0 failed of 79 |
+| 2 | state 3, store seq 91, 1 loaded, 0 refused | 35 passed, 44 skipped, 0 failed of 79 |
+| 3 | state 3, store seq 94, 1 loaded, 0 refused | 35 passed, 44 skipped, 0 failed of 79 |
+
+Each run takes about 50 s. Device keys PASS (firewall AID 0x2, HSM only),
+keyring persist, overwrite and compaction PASS.
+
+Before that, after the SheNoNvm exclusion:
 
 - `WOLFHSM_TEST=shepersist`, boot 1: SHE provision PASS, SHE keyring persist PASS (keyring seq 38), `All tests passed!`.
 - `WOLFHSM_TEST=shepersist`, boot 2: boot key load state 3, 3 loaded, 0 refused; SHE key from previous boot PASS; SHE replay rejected PASS; `All tests passed!`.
