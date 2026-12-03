@@ -26,12 +26,13 @@
  *
  * Persistence (replaces test_persist_restore on the board): the demo starts
  * with Crypto_Init and reports whether key 0 (persistent) came back from the
- * sealed keyring in the OSPI flash. When it did not, the demo ends by writing
- * key 0, setting it valid and exporting the keyring (wh_Am26xx_KeyringPersist),
- * so the next boot after a POR finds it:
+ * sealed keyring in the OSPI flash, proven by use. Every boot ends by cleaning
+ * the test objects out of the HSM NVM, writing key 0, setting it valid and
+ * exporting the keyring (wh_Am26xx_KeyringPersist), so the next boot after a
+ * POR finds it:
  *
- *   boot 1: "[autosar] key0 restored: no", ..., keyring persisted, seq N
- *   boot 2: "[autosar] key0 restored: yes"
+ *   first boot:  "[autosar] key0 restored: no", ..., keyring persisted, seq N
+ *   later boots: "[autosar] key0 restored: yes"
  *
  * The final line is "N passed, M failed".
  */
@@ -48,6 +49,10 @@
 #include <kernel/dpl/DebugP.h>
 
 #include "wolfhsm/wh_client.h"
+#include "wolfhsm/wh_she_common.h"
+#ifdef WOLFHSM_CFG_SHE_ENABLE_TEST_KEY_MGMT
+#include "wolfhsm/wh_client_she.h"
+#endif
 
 #include "Crypto.h"
 #include "crypto_test.h"
@@ -171,23 +176,36 @@ int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client)
 
     failed = ct_RunAll();
 
-    if (!restored) {
-        /* provision key 0 and persist the keyring for the next boot */
+    /* Leave the HSM clean and key 0 provisioned, on every boot: the tests put
+     * SHE keys, counters and test data in the HSM NVM, none of which should
+     * reach the OSPI keyring (SHE keys carry update counters, and the HSM
+     * keyring export cannot seal a zero-length NVM object, which a wolfHSM
+     * counter is). Then key 0 is set to its pattern, validated, and the
+     * keyring is exported and committed for the next boot after a POR. */
+    {
         int rc = -1;
 
-        key0Pattern(k0);
         ct_DriverInit();
+#ifdef WOLFHSM_CFG_SHE_ENABLE_TEST_KEY_MGMT
+        {
+            static const uint8_t sheIds[] = {
+                WH_SHE_SECRET_KEY_ID, WH_SHE_MASTER_ECU_KEY_ID,
+                WH_SHE_BOOT_MAC_KEY_ID, WH_SHE_BOOT_MAC, 4u,
+                WH_SHE_PRNG_SEED_ID};
+
+            for (i = 0; i < (int)sizeof(sheIds); i++) {
+                (void)wh_Client_SheDestroyKey(client, sheIds[i]);
+            }
+        }
+#endif
+        for (i = 0; i < (int)Crypto_Config.numSecureCounters; i++) {
+            (void)wh_Client_CounterDestroy(
+                client, (whNvmId)Crypto_Config.secureCounterIds[i]);
+        }
+        key0Pattern(k0);
         if ((Crypto_KeyElementSet(0u, CRYPTO_KE_CIPHER_KEY, k0, sizeof(k0)) ==
              E_OK) &&
             (Crypto_KeySetValid(0u) == E_OK)) {
-            /* The HSM keyring export cannot seal a zero-length NVM object, and
-             * a wolfHSM counter is one (its value is in the metadata): drop the
-             * secure counters before exporting. They are not kept across a
-             * reset; Crypto_Init creates them again at value 0. */
-            for (i = 0; i < (int)Crypto_Config.numSecureCounters; i++) {
-                (void)wh_Client_CounterDestroy(
-                    client, (whNvmId)Crypto_Config.secureCounterIds[i]);
-            }
             /* the RAM image of the flash store, then export + commit */
             rc = wh_Am26xx_BlobStoreInit();
             if (rc == 0) {
@@ -200,31 +218,7 @@ int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client)
                       (unsigned)seq);
         }
         else {
-            whAm26xxSvcKeyringStatus st;
-            int32_t                  svcErr = 0;
-            int                      src;
-
             CT_PRINTF("[autosar] key0 persist FAILED: %d\n", rc);
-            memset(&st, 0, sizeof(st));
-            src = wh_Am26xx_SvcKeyringStatus(client, &st, &svcErr);
-            {
-                static uint8_t         dbg[WH_AM26XX_KEYRING_MAX];
-                whAm26xxSvcKeyringInfo info;
-                int32_t                e2 = 0;
-                int                    r2;
-
-                memset(&info, 0, sizeof(info));
-                r2 = wh_Am26xx_SvcKeyringExport(client, dbg, sizeof(dbg), &info,
-                                                &e2);
-                CT_PRINTF("[autosar] keyring export rc %d svcErr %d size %u "
-                          "objects %u\n",
-                          r2, (int)e2, (unsigned)info.size,
-                          (unsigned)info.objects);
-            }
-            CT_PRINTF("[autosar] keyring status rc %d svcErr %d objects %u "
-                      "gen %u exported %u\n",
-                      src, (int)svcErr, (unsigned)st.objects,
-                      (unsigned)st.generation, (unsigned)st.exportedGeneration);
             failed++;
         }
     }
