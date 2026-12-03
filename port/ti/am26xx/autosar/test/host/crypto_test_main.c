@@ -283,6 +283,14 @@ static const ct_case gCases[] = {
     {"test_init_without_client", test_init_without_client},
     {"test_version_info", test_version_info},
     {"test_version_null", test_version_null},
+    {"test_rng_singlecall", test_rng_singlecall},
+    {"test_update_from_idle", test_update_from_idle},
+    {"test_bad_object", test_bad_object},
+    {"test_unsupported_service", test_unsupported_service},
+    {"test_null_output_len", test_null_output_len},
+    {"test_zero_output_len", test_zero_output_len},
+    {"test_async_rejected", test_async_rejected},
+    {"test_cancel_unknown", test_cancel_unknown},
 };
 
 int main(void)

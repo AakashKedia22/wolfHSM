@@ -89,5 +89,13 @@ void test_version_info(void);
 void test_version_null(void);
 void test_uninit_rejected(void);
 void test_init_without_client(void);
+void test_rng_singlecall(void);
+void test_update_from_idle(void);
+void test_bad_object(void);
+void test_unsupported_service(void);
+void test_null_output_len(void);
+void test_zero_output_len(void);
+void test_async_rejected(void);
+void test_cancel_unknown(void);
 
 #endif /* !CRYPTO_TEST_H_ */

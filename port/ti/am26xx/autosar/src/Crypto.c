@@ -34,6 +34,16 @@ boolean Crypto_IsInitialized(void)
     return gInitialized;
 }
 
+void Crypto_Wipe(void* buf, uint32 len)
+{
+    volatile uint8* p = (volatile uint8*)buf;
+    uint32          i;
+
+    for (i = 0; i < len; i++) {
+        p[i] = 0u;
+    }
+}
+
 void Crypto_DetError(uint8 apiId, uint8 errorId)
 {
 #if (CRYPTO_DEV_ERROR_DETECT == STD_ON)
@@ -75,7 +85,11 @@ void Crypto_Init(void)
         return;
     }
 
-    /* Key and job state are initialised here (Tasks 2 and 3) */
+    if (Crypto_Job_Init() != E_OK) {
+        Crypto_DetError(CRYPTO_SID_INIT, CRYPTO_E_INIT_FAILED);
+        return;
+    }
+    /* Key state is initialised here (Task 3) */
 
     gInitialized = TRUE;
 }
