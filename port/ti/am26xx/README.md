@@ -420,6 +420,7 @@ All files are in `port/ti/am26xx/`.
 | `tifs/wh_am26xx_heap.c` | Extension RAM clearing, and the wolfCrypt heap (`XMALLOC`/`XFREE`/`XREALLOC`) on TI `HeapP`. |
 | `tifs/user_settings.h` | wolfCrypt settings of the HSM server: TI port offloads (`WH_AM26XX_HW_CRYPTO`), TRNG seed, `XMALLOC_USER`. |
 | `tifs/wolfcrypt_shadow/` | Empty `wolfcrypt/src/port/ti/ti-ccm.c` and `ti-hash.c`, ahead of wolfSSL on the include path: `wc_port.c` includes those TM4C port files when `WOLFSSL_TI_CRYPT` is set. |
+| `CHANGED_FILES.md` | The files changed in the TIFS-MCU SDK, the MCU+ SDK and wolfSSL, and what changed in each. |
 | `tifs/wolfhsm_hsmrt.mak` | Makefile fragment of the HSMRt build: the wolfHSM, wolfCrypt and port sources, include paths, defines, and linker overrides. |
 | `config/wolfhsm_cfg_common.h` | wolfHSM options shared by server and clients (comm size, key wrap, key cache, custom callback count). |
 | `config/user_settings_common.h` | wolfCrypt algorithm selection shared by server and clients. |
@@ -437,39 +438,18 @@ All files are in `port/ti/am26xx/`.
 
 ### Changes in the TI SDK trees
 
+The port needs changes in the TIFS-MCU SDK, the MCU+ SDK and wolfSSL.
+[CHANGED_FILES.md](CHANGED_FILES.md) lists every changed file and what
+changed in it.
+
 The TIFS tree is used unmodified. The TIFS files the port changes or adds, and
-the HSMRt makefile, are TI files, so they are not part of wolfHSM. They are kept in a separate
-local-only repository, `wolfhsm-tifs-am263px` (never pushed or published), at their TIFS paths. Its HSMRt makefile includes this
-port's `tifs/wolfhsm_hsmrt.mak` and builds over `TIFS_PATH`: the custom source directories come
-first in the source search path (`vpath`), and the custom include roots first
-in the include path. The TIFS sources include the changed headers with `<...>`
-paths, so every object sees the custom copies. The base is the TIFS nightly
-2026-11-04 (TIFS-MCU 26.01 for AM263Px).
-
-| File in `wolfhsm-tifs-am263px` | Change from TIFS |
-|---|---|
-| `hsm_firmware/am263px/hsse/hsm0-0_nortos/ti-arm-clang/makefile` | The HSMRt makefile, from the TIFS one: sources from `TIFS_PATH` with the custom tree first, includes `tifs/wolfhsm_hsmrt.mak`, refuses a SysConfig that opens the crypto accelerators to another core, keeps outputs in its own directory (`hsmRtImg.h` included), `install` target for the MCU+ SDK. |
-| `hsm_firmware/am263px/hsse/hsm0-0_nortos/ti-arm-clang/linker.cmd` | Overridable `HSM_RAM_CODE_DATA_SIZE` and `HSM_HEAP_SIZE`. Optional `HSM_EXT_RAM` section. |
-| `hsm_firmware/src/main_nortos.c` | Calls `HsmServer_wolfHsmInit()` before `HsmServer_sendBootNotify()`, under `HSM_WOLFHSM_SERVICE_ENABLED`. |
-| `source/modules/hsmserver/hsm_wolfhsm_service_router.{c,h}` | New. The service router. Refuses args, request and response pointers into extension RAM. `HSM_WOLFHSM_KDF_DOMAIN` (`0xA5`) in the header. |
-| `source/modules/hsmserver/hsm_service.h` | `HSM_MSG_WOLFHSM_SERVICE` (`0xA002`). |
-| `source/modules/hsmserver/tifs/hsse/soc/am263px/hsm_defines.{c,h}` | Service table entry (index 25) and handler, under `HSM_WOLFHSM_SERVICE_ENABLED`. |
-| `source/modules/dkek/dkek.c` | Refuses client labels starting with `0xA5` (wolfHSM domain), under `HSM_WOLFHSM_SERVICE_ENABLED`. |
-| `source/modules/firewall/soc/am263px/secure_asset_exclusion_list.{c,h}` | Extension RAM excluded from the secure assets, so clients cannot reopen it. |
-| `tools/boot/signing/mcu_rom_image_gen.py` | Accepts OpenSSL 1.1.1, 3.x and 4.x. Used by the HSMRt build. |
-| `tools/boot/signing/mcu_appimage_x509_cert_gen.py`, `tools/debug_cert/debug_image_gen.py`, `tools/keyring_cert/keyring_cert_gen.py`, `tools/root_of_trust_switching_cert/root_of_trust_switching_cert.py` | OpenSSL 3/4 fixes (`subjectKeyIdentifier = none`, version check). Not used by the HSMRt build; run them in place of the TIFS copies when needed. |
-
-Other trees:
-
-| Tree and file | Change |
-|---|---|
-| wolfSSL: `wolfcrypt/src/port/ti-am26xx/ti-pka.c`, `ti-am26xx.h` | `wolfSSL_TI_PkaCryptoCb` made public. |
-| MCU+ SDK: `source/security/security_common/drivers/hsmclient/hsmclient.{c,h}` | `HsmClient_WolfHsmService()` and the `WolfHsmServiceReq_t` types. |
-| MCU+ SDK: `source/security/security_common/drivers/hsmclient/hsmclient_msg.h` | `HSM_MSG_WOLFHSM_SERVICE`. |
-| MCU+ SDK: `examples/drivers/hsmclient/hsm_services/.../makefile` | Includes `mcu/wolfhsm_client.mak` when `WOLFHSM_PATH` is set. |
-| MCU+ SDK: `examples/drivers/hsmclient/hsm_services/hsm_client_app.c` | Calls `wh_Am26xx_ClientTest()` when `WH_AM26XX_CLIENT_TEST` is defined. |
-| MCU+ SDK: `examples/drivers/boot/sbl_uart_multicore_elf/am263px-lp/r5fss0-0_nortos/example.syscfg` | Adds OSPI0 in 1S-1S-1S mode with `dacEnable = true` (same settings as `ospi_flash_diag`). The SBL opens it in `Drivers_open()` before it loads HSMRt. |
-| MCU+ SDK: `examples/drivers/hsmclient/hsm_services/am263px-cc/r5fss0-0_nortos/example.syscfg` | Adds OSPI0 with `dacEnable = true`. |
+the HSMRt makefile, are TI files, so they are not part of wolfHSM. They are
+kept in a separate local-only repository, `wolfhsm-tifs-am263px` (never pushed
+or published), at their TIFS paths. Its HSMRt makefile includes this port's
+`tifs/wolfhsm_hsmrt.mak` and builds over `TIFS_PATH`: the custom source
+directories come first in the source search path (`vpath`), and the custom
+include roots first in the include path. The TIFS sources include the changed
+headers with `<...>` paths, so every object sees the custom copies.
 
 ## Building
 
