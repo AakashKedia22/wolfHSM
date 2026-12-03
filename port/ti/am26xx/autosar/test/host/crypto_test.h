@@ -123,6 +123,13 @@ whServerContext* ct_Server(void);
 /* Crypto_Wh_SetClient(ct_Client()) then Crypto_Init() */
 void ct_DriverInit(void);
 
+/* SHE test fixture: UID, secure boot, SECRET_KEY, PRNG_SEED, InitRnd (once).
+ * Needs a server built with WOLFHSM_CFG_SHE_ENABLE_TEST_KEY_MGMT (the board
+ * image: WH_SHE_TEST=yes). Returns 0 when ready, 1 when the server lacks the
+ * test key management (the dependent test then reports itself skipped),
+ * negative on error. */
+int ct_SheBringUp(void);
+
 /* Test functions */
 void test_version_info(void);
 void test_version_null(void);
@@ -175,5 +182,15 @@ void test_ecdsa_verify_external_le_key(void);
 void test_sig_len(void);
 void test_counter_read_increment(void);
 void test_counter_overflow(void);
+void test_keygen_sym(void);
+void test_keygen_ecc_sign_verify(void);
+void test_ecdh_p256_agree(void);
+void test_x25519_agree(void);
+void test_hkdf_rfc5869_tc3(void);
+void test_cmac_kdf(void);
+void test_derive_pbkdf_unsupported(void);
+void test_random_seed_she(void);
+void test_cert_unsupported(void);
+void test_keymgmt_dets(void);
 
 #endif /* !CRYPTO_TEST_H_ */

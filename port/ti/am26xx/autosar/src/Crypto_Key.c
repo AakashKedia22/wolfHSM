@@ -291,6 +291,73 @@ Std_ReturnType Crypto_Key_Ram(uint32 cryptoKeyId, uint32 elementId,
     return E_OK;
 }
 
+/* ---- internal element writers ---- */
+
+boolean Crypto_Key_HasElement(uint32 cryptoKeyId, uint32 elementId)
+{
+    uint32 ki;
+    uint32 ei;
+
+    return (boolean)(findKey(cryptoKeyId, &ki) && findElem(ki, elementId, &ei));
+}
+
+Std_ReturnType Crypto_Key_HsmTarget(uint32 cryptoKeyId, uint32 elementId,
+                                    whKeyId* id, uint32* flags, uint32* size)
+{
+    uint32 ki;
+    uint32 ei;
+
+    if (!findKey(cryptoKeyId, &ki) || !findElem(ki, elementId, &ei) ||
+        !isHsmElement(elementId) || (id == NULL) || (flags == NULL) ||
+        (size == NULL)) {
+        return E_NOT_OK;
+    }
+    *id    = elemHsmId(ki, elementId);
+    *flags = elemHsmFlags(elemCfg(ki, ei));
+    *size  = elemCfg(ki, ei)->maxSize;
+    (void)wh_Client_KeyEvict(Crypto_Wh_Client(), *id);
+    gKeyState[ki].e[ei].present = FALSE;
+    gKeyState[ki].valid         = FALSE;
+    return E_OK;
+}
+
+Std_ReturnType Crypto_Key_HsmDone(uint32 cryptoKeyId, uint32 elementId,
+                                  uint32 len)
+{
+    uint32 ki;
+    uint32 ei;
+
+    if (!findKey(cryptoKeyId, &ki) || !findElem(ki, elementId, &ei) ||
+        !isHsmElement(elementId)) {
+        return E_NOT_OK;
+    }
+    gKeyState[ki].e[ei].present = TRUE;
+    gKeyState[ki].e[ei].dirty   = TRUE;
+    gKeyState[ki].e[ei].len     = len;
+    gKeyState[ki].valid         = FALSE;
+    return E_OK;
+}
+
+Std_ReturnType Crypto_Key_RamWrite(uint32 cryptoKeyId, uint32 elementId,
+                                   const uint8* data, uint32 len)
+{
+    uint32 ki;
+    uint32 ei;
+
+    if (!findKey(cryptoKeyId, &ki) || !findElem(ki, elementId, &ei) ||
+        isHsmElement(elementId) || (data == NULL)) {
+        return E_NOT_OK;
+    }
+    if (len > elemCfg(ki, ei)->maxSize) {
+        return CRYPTO_E_KEY_SIZE_MISMATCH;
+    }
+    memcpy(&gPool[gKeyState[ki].e[ei].ramOff], data, len);
+    gKeyState[ki].e[ei].len     = len;
+    gKeyState[ki].e[ei].present = TRUE;
+    gKeyState[ki].valid         = FALSE;
+    return E_OK;
+}
+
 /* ---- element write ---- */
 
 /* Wrapped blob (WA_ENCRYPTED): the blob names the element's wolfHSM key ID */

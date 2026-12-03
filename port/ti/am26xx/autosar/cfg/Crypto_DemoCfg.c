@@ -91,6 +91,7 @@ static const Crypto_DriverObjectCfgType gObjects[] = {
 
 static const uint8 gInitZero  = 0x00u;
 static const uint8 gInitOne   = 0x01u;
+static const uint8 gInitTwo   = 0x02u;
 
 static const Crypto_KeyElementCfgType gAes128Elems[] = {
     KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 16u, FALSE, TRUE, NULL, 0u),
@@ -134,6 +135,32 @@ static const Crypto_KeyElementCfgType gKeygenSymElems[] = {
        1u),
 };
 
+static const Crypto_KeyElementCfgType gKeygenEccElems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 96u, FALSE, FALSE, NULL, 0u),
+    KE(10u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 64u, FALSE, FALSE, NULL, 0u),
+    KE(17u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 1u, FALSE, FALSE, &gInitOne,
+       1u),
+};
+static const Crypto_KeyElementCfgType gKeyexX25519Elems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 32u, FALSE, FALSE, NULL, 0u),
+    KE(9u, CRYPTO_RA_INTERNAL, CRYPTO_WA_DENIED, 32u, FALSE, FALSE, NULL, 0u),
+    KE(10u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 32u, FALSE, FALSE, NULL, 0u),
+    KE(12u, CRYPTO_RA_DENIED, CRYPTO_WA_DENIED, 1u, FALSE, FALSE, &gInitOne,
+       1u),
+};
+static const Crypto_KeyElementCfgType gKdfCmacElems[] = {
+    KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 16u, TRUE, FALSE, NULL, 0u),
+    KE(13u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
+    KE(15u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 1u, FALSE, FALSE, &gInitTwo,
+       1u),
+};
+static const Crypto_KeyElementCfgType gRngSheElems[] = {
+    KE(4u, CRYPTO_RA_ALLOWED, CRYPTO_WA_ALLOWED, 1u, FALSE, FALSE, &gInitOne,
+       1u),
+};
+static const Crypto_KeyElementCfgType gAesExport42Elems[] = {
+    KE(1u, CRYPTO_RA_ALLOWED, CRYPTO_WA_DENIED, 42u, FALSE, FALSE, NULL, 0u),
+};
 static const Crypto_KeyElementCfgType gHmacElems[] = {
     KE(1u, CRYPTO_RA_DENIED, CRYPTO_WA_ALLOWED, 32u, TRUE, FALSE, NULL, 0u),
 };
@@ -149,6 +176,11 @@ static const Crypto_KeyTypeCfgType gKtKeyexP256    = KT(gKeyexP256Elems);
 static const Crypto_KeyTypeCfgType gKtKdf          = KT(gKdfElems);
 static const Crypto_KeyTypeCfgType gKtKeygenSym    = KT(gKeygenSymElems);
 static const Crypto_KeyTypeCfgType gKtHmac         = KT(gHmacElems);
+static const Crypto_KeyTypeCfgType gKtKeygenEcc    = KT_ECC(gKeygenEccElems);
+static const Crypto_KeyTypeCfgType gKtKeyexX25519  = KT(gKeyexX25519Elems);
+static const Crypto_KeyTypeCfgType gKtKdfCmac      = KT(gKdfCmacElems);
+static const Crypto_KeyTypeCfgType gKtRngShe       = KT(gRngSheElems);
+static const Crypto_KeyTypeCfgType gKtAesExport42  = KT(gAesExport42Elems);
 
 static const Crypto_KeyCfgType gKeys[] = {
     {0u, &gKtAes128, 0u},
@@ -161,6 +193,12 @@ static const Crypto_KeyCfgType gKeys[] = {
     {7u, &gKtKeygenSym, 0u},
     {8u, &gKtKeyexP256, 0u},
     {9u, &gKtHmac, 0u},
+    {10u, &gKtKeygenEcc, 0u},
+    {11u, &gKtKeyexX25519, 0u},
+    {12u, &gKtKeyexX25519, 0u},
+    {13u, &gKtKdfCmac, 0u},
+    {14u, &gKtRngShe, 0u},
+    {15u, &gKtAesExport42, 0u},
 };
 
 static const uint16 gCounterIds[] = {1u, 2u};

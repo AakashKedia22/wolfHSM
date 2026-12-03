@@ -99,6 +99,8 @@ Std_ReturnType Crypto_Prim_CounterIncrement(Crypto_ObjCtxType* ctx,
 Std_ReturnType Crypto_Prim_CounterRead(Crypto_ObjCtxType* ctx,
                                        Crypto_JobType*    job);
 
+/* Key management (src/Crypto_KeyMgmt.c): the public API is in Crypto.h */
+
 /* Create the configured secure counters that do not exist yet (Crypto_Init) */
 Std_ReturnType Crypto_Counter_Init(void);
 
@@ -139,6 +141,31 @@ Std_ReturnType Crypto_Key_HsmId(uint32 cryptoKeyId, uint32 elementId,
  * element written (CRYPTO_E_KEY_NOT_AVAILABLE); returns its wolfHSM key ID */
 Std_ReturnType Crypto_Key_Use(uint32 cryptoKeyId, uint32 elementId,
                               whKeyId* out);
+
+/* ---- internal element writers (never reachable from Crypto_KeyElementSet) --
+ * For elements the HSM or the driver fills itself, whatever their write
+ * access. The HSM-side secret is created by a wolfHSM call under the
+ * element's fixed key ID and flags; no secret passes through R5F memory. */
+
+/* Prepare an HSM element as the target of an HSM-side key creation: evicts any
+ * old key, marks the element absent and returns its fixed key ID, the wolfHSM
+ * flags for its read access (NONEXPORTABLE unless readable) and its maximum
+ * size. E_NOT_OK if the key or HSM element is not configured. */
+Std_ReturnType Crypto_Key_HsmTarget(uint32 cryptoKeyId, uint32 elementId,
+                                    whKeyId* id, uint32* flags, uint32* size);
+
+/* The wolfHSM call succeeded: mark the element present with len bytes and the
+ * key invalid. On failure of the call do not call it (the element stays
+ * absent). */
+Std_ReturnType Crypto_Key_HsmDone(uint32 cryptoKeyId, uint32 elementId,
+                                  uint32 len);
+
+/* Write a RAM element (public values, ...); the key becomes invalid */
+Std_ReturnType Crypto_Key_RamWrite(uint32 cryptoKeyId, uint32 elementId,
+                                   const uint8* data, uint32 len);
+
+/* Is the element configured for the key (and the key known)? */
+boolean Crypto_Key_HasElement(uint32 cryptoKeyId, uint32 elementId);
 
 /* RAM-resident element data and current length; CRYPTO_E_KEY_NOT_AVAILABLE if
  * never written, E_NOT_OK if unknown or not RAM-resident */
