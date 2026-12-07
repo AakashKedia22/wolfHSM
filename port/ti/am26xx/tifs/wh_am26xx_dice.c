@@ -41,14 +41,6 @@
 
 #include "wh_am26xx_dice.h"
 
-/* Non-secret state (records, UEID, public key, token) in the HSM extension
- * RAM when the HSM build has one: HSM RAM is the scarce resource */
-#ifdef WH_AM26XX_HSM_EXT_RAM
-#define DICE_EXT_RAM __attribute__((section(".hsm_ext_ram")))
-#else
-#define DICE_EXT_RAM
-#endif
-
 #define DICE_HASH_LEN  WH_AM26XX_DICE_HASH_LEN
 #define DICE_KEY_LEN   32u
 #define DICE_UEID_LEN  33u
@@ -76,19 +68,23 @@ typedef struct {
     uint32_t version;
 } diceRecord;
 
-/* Secrets */
+/* All state is in HSM private RAM (.bss): the secrets, and also the state
+ * machine, the platform hooks (a function pointer), the records the HSM signs
+ * and the token buffer. Nothing here depends on the extension RAM firewall.
+ * g_inited is zero until wh_Am26xx_DiceInit() ran with a complete platform:
+ * until then, and after a failed init, every call is refused. */
 static uint8_t g_cdi[DICE_KEY_LEN];
 static uint8_t g_iak[DICE_KEY_LEN];
 
-/* State and public data */
-static uint32_t   g_state DICE_EXT_RAM;
-static uint32_t   g_layers DICE_EXT_RAM;
-static diceRecord g_rec[2] DICE_EXT_RAM;
-static uint8_t    g_ueid[DICE_UEID_LEN] DICE_EXT_RAM;
-static uint8_t    g_pub[DICE_PUB_LEN] DICE_EXT_RAM;
-static uint8_t    g_token[DICE_TOKEN_MAX] DICE_EXT_RAM;
-static uint32_t   g_tokenLen DICE_EXT_RAM;
-static whAm26xxDicePlat g_plat DICE_EXT_RAM;
+static uint32_t         g_inited;
+static uint32_t         g_state;
+static uint32_t         g_layers;
+static diceRecord       g_rec[2];
+static uint8_t          g_ueid[DICE_UEID_LEN];
+static uint8_t          g_pub[DICE_PUB_LEN];
+static uint8_t          g_token[DICE_TOKEN_MAX];
+static uint32_t         g_tokenLen;
+static whAm26xxDicePlat g_plat;
 
 /* ------------------------------------------------------------------------ */
 
@@ -585,12 +581,20 @@ void wh_Am26xx_DiceInit(const whAm26xxDicePlat* plat)
     memset(g_ueid, 0, sizeof(g_ueid));
     memset(g_pub, 0, sizeof(g_pub));
     memset(g_token, 0, sizeof(g_token));
+    memset(&g_plat, 0, sizeof(g_plat));
     g_tokenLen = 0;
     g_layers   = 0;
-    g_state    = WH_AM26XX_DICE_STATE_IDLE;
-    if (plat != NULL) {
-        g_plat = *plat;
+    g_inited   = 0;
+    g_state    = WH_AM26XX_DICE_STATE_FAILED;
+    /* Without every hook the chain cannot be measured: stay failed */
+    if ((plat == NULL) || (plat->deriveUds == NULL) ||
+        (plat->getSwRev == NULL) || (plat->l0Base == NULL) ||
+        (plat->l0Len == 0)) {
+        return;
     }
+    g_plat   = *plat;
+    g_state  = WH_AM26XX_DICE_STATE_IDLE;
+    g_inited = 1;
 }
 
 int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t subSvcId,
@@ -604,13 +608,23 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t subSvcId,
 
     *outLen = 0;
 
+    /* Not initialised, or initialised without a platform: only STATUS, which
+     * reports FAILED, everything else is refused */
+    if ((g_inited == 0) || (g_state == WH_AM26XX_DICE_STATE_FAILED)) {
+        if (subSvcId != WH_AM26XX_SVC_DICE_STATUS) {
+            return (subSvcId <= WH_AM26XX_SVC_DICE_READ)
+                       ? WH_AM26XX_SVC_ERR_STATE
+                       : WH_AM26XX_SVC_ERR_UNSUPPORTED_SVC;
+        }
+    }
+
     switch (subSvcId) {
     case WH_AM26XX_SVC_DICE_STATUS:
         if ((inLen != 0) || (outCap < sizeof(st))) {
             return WH_AM26XX_SVC_ERR_INVALID_ARGS;
         }
         memset(&st, 0, sizeof(st));
-        st.state  = g_state;
+        st.state  = (g_inited != 0) ? g_state : WH_AM26XX_DICE_STATE_FAILED;
         st.layers = g_layers;
 #ifdef WH_AM26XX_DICE_L0_SELF_REPORT
         st.flags |= WH_AM26XX_DICE_FLAG_SELF_REPORT;

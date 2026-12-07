@@ -344,6 +344,10 @@ int32_t HsmServer_wolfHsmInit(void)
 
     /* HSM-only access to the extension RAM before anything secret goes
      * there. Without it the port does not start. */
+#ifdef WH_AM26XX_DICE
+    /* DICE refuses everything until it is initialised with a platform */
+    wh_Am26xx_DiceInit(NULL);
+#endif
     rc = wh_Am26xx_ExtRamLock();
     if (rc != 0) {
         DebugP_log("\r\n [HSM_SERVER] wolfHSM: extension RAM firewall failed \r\n");
@@ -361,6 +365,7 @@ int32_t HsmServer_wolfHsmInit(void)
         rc = _DevKeysInit();
     }
 #ifdef WH_AM26XX_DICE
+    /* A failed device key init leaves DICE failed (no hooks, no chain) */
     if (rc == 0) {
         _DiceInit();
     }

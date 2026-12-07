@@ -631,9 +631,19 @@ Secrets. UDS, CDI and the IAK private key are never returned, logged or stored
 outside HSM RAM. The UDS lives on the stack of the L0 handler and is zeroized
 at the end of L0. The CDI is in `.bss` and is zeroized at SEAL. The IAK private
 key is in `.bss`, used only by TOKEN, and is not a wolfHSM key: no client can ask
-it to sign anything else. Records, UEID, public key and token buffer are not
-secret and sit in the extension RAM. A failing step zeroizes everything and the
-chain stays failed until reset.
+it to sign anything else. Everything else DICE keeps is in HSM `.bss` too: the
+state machine, the platform hooks (a function pointer), the records the HSM
+signs, the UEID, the public key and the token buffer. None of it depends on
+the extension RAM firewall.
+
+Initialisation. `wh_Am26xx_DiceInit(NULL)` runs first thing in
+`HsmServer_wolfHsmInit()`, so the service starts failed (`.bss` is zero, but
+zero is not a valid state: every call but STATUS returns `ERR_STATE`, STATUS
+reports FAILED). The real `wh_Am26xx_DiceInit(&plat)` runs only after the
+device keys initialised, which is after `wh_Am26xx_ExtRamLock()` applied the
+bank 1 firewall. It also refuses a platform without `deriveUds`, `getSwRev` or
+the layer 0 range. A failing step zeroizes everything and the chain stays
+failed until reset.
 
 Layer 0. `WH_AM26XX_DICE_L0_ADDR` / `WH_AM26XX_DICE_L0_LEN` (HSM makefile
 variables of the same name, default `0x70002000` and `0x18000`) name the OCRAM
@@ -661,10 +671,10 @@ supply the layer 0 hash. The token's lifecycle claim then says
 `0x4000`, not secured, and STATUS sets `WH_AM26XX_DICE_FLAG_SELF_REPORT`. Never
 for a release.
 
-HSM footprint (HW crypto, SHE test image, link map): 3744 bytes of code,
-rodata and data (code/data region free 12880 -> 9136 bytes), 64 bytes of `.bss`
-(the CDI and the IAK private key, inside the existing `.bss` rounding), 948
-bytes of extension RAM.
+HSM footprint (HW crypto, SHE test image, link map): 3952 bytes of code,
+rodata and data (code/data region free 12880 -> 8928 bytes) and 1024 bytes of
+`.bss` (uninit region free 2744 -> 1720 bytes: token buffer 640, records 176,
+public data, state and the 64 bytes of secrets). No extension RAM.
 
 Host test: `make -C port/ti/am26xx/test/dice_host WOLFSSL_DIR=<wolfssl>
 WOLFBOOT_DIR=<wolfBoot> WOLFCOSE_DIR=<wolfCOSE at f907071b> run`. It runs the

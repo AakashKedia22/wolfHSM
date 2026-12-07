@@ -192,6 +192,26 @@ int main(void)
     wolfCrypt_Init();
     wc_InitRng(&rng);
 
+    /* Before any init (state is all zero, as .bss at HSM boot): refused,
+     * reported as failed */
+    CHECK(g_inited == 0);
+    {
+        whAm26xxSvcDiceStatus st0;
+        uint32_t ol0 = 0;
+        uint8_t  t0[8];
+        int      sub;
+
+        for (sub = 1; sub <= 6; sub++) {
+            CHECK(wh_Am26xx_DiceHandle(&rng, INVALID_DEVID, (uint32_t)sub,
+                      NULL, 0, t0, sizeof(t0), &ol0) ==
+                  WH_AM26XX_SVC_ERR_STATE);
+        }
+        CHECK(wh_Am26xx_DiceHandle(&rng, INVALID_DEVID,
+                  WH_AM26XX_SVC_DICE_STATUS, NULL, 0, (uint8_t*)&st0, sizeof(st0),
+                  &ol0) == 0);
+        CHECK(st0.state == WH_AM26XX_DICE_STATE_FAILED);
+    }
+
     for (i = 0; i < 32; i++) {
         g_uds[i] = (uint8_t)(0x40 + i);
         ah[i]    = (uint8_t)(0xA0 ^ i);
@@ -348,6 +368,55 @@ int main(void)
     CHECK(call(WH_AM26XX_SVC_DICE_STATUS, NULL, 0, &st, sizeof(st), &olen) == 0);
     CHECK(st.state == WH_AM26XX_DICE_STATE_FAILED);
     g_udsFail = 0;
+
+    /* init with a missing platform or hook: failed, every call refused, and a
+     * re-init wipes a sealed chain */
+    {
+        whAm26xxDicePlat bad;
+        int sub;
+
+        CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
+        CHECK(!zero(g_iak, 32));
+        wh_Am26xx_DiceInit(NULL);
+        CHECK(g_inited == 0 && zero(g_iak, 32) && zero(g_cdi, 32) &&
+              zero(g_token, 64) && zero(g_pub, 65) && g_tokenLen == 0);
+        for (sub = 1; sub <= 6; sub++) {
+            CHECK(call((uint32_t)sub, chal, 32, tmp, sizeof(tmp), NULL) ==
+                  WH_AM26XX_SVC_ERR_STATE);
+        }
+        CHECK(call(WH_AM26XX_SVC_DICE_STATUS, NULL, 0, &st, sizeof(st), &olen)
+              == 0 && st.state == WH_AM26XX_DICE_STATE_FAILED);
+        memset(&bad, 0, sizeof(bad));
+        bad.deriveUds = plat_uds;
+        bad.l0Base = g_fw;
+        bad.l0Len = L0LEN;                /* no getSwRev */
+        wh_Am26xx_DiceInit(&bad);
+        CHECK(g_inited == 0 &&
+              call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) ==
+                  WH_AM26XX_SVC_ERR_STATE);
+        bad.getSwRev = plat_rev;
+        bad.deriveUds = NULL;             /* no deriveUds */
+        wh_Am26xx_DiceInit(&bad);
+        CHECK(g_inited == 0 &&
+              call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) ==
+                  WH_AM26XX_SVC_ERR_STATE);
+        bad.deriveUds = plat_uds;
+        bad.l0Base = NULL;                /* no range */
+        wh_Am26xx_DiceInit(&bad);
+        CHECK(g_inited == 0);
+        bad.l0Base = g_fw;
+        wh_Am26xx_DiceInit(&bad);         /* complete: works */
+        CHECK(g_inited == 1 &&
+              call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) == 0);
+        /* deriveUds fails: L0 is FAILED, secrets zero, later calls refused */
+        bad.deriveUds = plat_uds_fail;
+        wh_Am26xx_DiceInit(&bad);
+        CHECK(call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) ==
+              WH_AM26XX_SVC_ERR_FAILED);
+        CHECK(zero(g_cdi, 32) && zero(g_iak, 32));
+        CHECK(call(WH_AM26XX_SVC_DICE_SEAL, NULL, 0, NULL, 0, NULL) ==
+              WH_AM26XX_SVC_ERR_STATE);
+    }
 
     /* token bytes never contain the secrets (UDS, CDI, IAK) */
     {
