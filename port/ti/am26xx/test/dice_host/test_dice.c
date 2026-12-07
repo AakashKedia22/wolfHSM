@@ -25,6 +25,7 @@
 #include <wolfcose/wolfcose.h>
 
 #define L0LEN 0x1000u /* test layer 0 range */
+#define HSMLEN 32u    /* H_HSM, appended to the layer 0 region the reference hashes */
 
 extern uint8_t g_ref_fw[];
 extern size_t  g_ref_fw_len;
@@ -34,8 +35,8 @@ extern uint32_t g_ref_lifecycle;
 int wolfBoot_dice_get_token(const uint8_t*, size_t, uint8_t*, size_t, size_t*);
 int wolfBoot_dice_get_attest_pubkey(uint8_t*, size_t*);
 
-uint8_t g_ref_fw[L0LEN + 4];
-size_t  g_ref_fw_len = L0LEN + 4;
+uint8_t g_ref_fw[L0LEN + 4 + HSMLEN];
+size_t  g_ref_fw_len = L0LEN + 4 + HSMLEN;
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; \
@@ -48,6 +49,17 @@ static uint32_t g_rev = 3;
 static int      plat_uds(uint8_t u[32]) { memcpy(u, g_uds, 32); return 0; }
 static uint32_t plat_rev(void) { return g_rev; }
 static int      g_udsFail;
+static uint8_t  g_hsmHash[32];
+static int      g_hsmFail;
+static int      g_hsmCalls;
+static int      plat_hsm(uint8_t o[32])
+{
+    g_hsmCalls++;
+    if (g_hsmFail) return -1;
+    memcpy(o, g_hsmHash, 32);
+    return 0;
+}
+static uint64_t plat_hsmver(void) { return 0x0102FF55010200A1ull; }
 static int      plat_uds_fail(uint8_t u[32]) { (void)u; return -1; }
 
 static WC_RNG rng;
@@ -59,6 +71,8 @@ static void setup(void)
     memset(&p, 0, sizeof(p));
     p.deriveUds = g_udsFail ? plat_uds_fail : plat_uds;
     p.getSwRev  = plat_rev;
+    p.hsmMeasure = plat_hsm;
+    p.hsmVersion = plat_hsmver;
     p.l0Base    = g_fw;
     p.l0Len     = L0LEN;
     p.l0Addr    = 0x70002000u;
@@ -146,6 +160,60 @@ static int run_ref(uint8_t* pub, uint8_t* tok, size_t* tokLen,
     return 0;
 }
 
+/* Our token has one more sw-component than dice.c's: "hsm-firmware" first, and
+ * the array header says 3 instead of 2. Take it out again (the header count and
+ * the component bytes, found by value) and compare what is left with the
+ * reference token's payload. The COSE headers differ only in the payload
+ * length and the signature differs, so the payload is compared on its own. */
+static int hsm_comp(uint8_t* c, const uint8_t* h)
+{
+    static const uint8_t pre[] = {0xA4, 0x01, 0x67, 's','h','a','-','2','5','6',
+                                  0x02, 0x58, 0x20};
+    uint8_t* q = c;
+
+    memcpy(q, pre, sizeof(pre)); q += sizeof(pre);
+    memcpy(q, h, 32); q += 32;
+    *q++ = 0x05; *q++ = 0x58; *q++ = 0x20;
+    memset(q, 0, 32); q += 32;
+    *q++ = 0x06; *q++ = 0x6C; memcpy(q, "hsm-firmware", 12); q += 12;
+    return (int)(q - c);
+}
+
+/* payload of an untagged COSE_Sign1 [h'A10128', {}, payload, sig(64)] */
+static int payload_of(const uint8_t* t, size_t n, const uint8_t** p,
+                      size_t* pl)
+{
+    static const uint8_t pre[] = {0x84, 0x43, 0xA1, 0x01, 0x28, 0xA0};
+
+    if ((n < 12) || memcmp(t, pre, sizeof(pre)) != 0 || t[6] != 0x59) return -1;
+    *pl = ((size_t)t[7] << 8) | t[8];
+    *p  = t + 9;
+    return (9 + *pl + 2 + 64 == n) ? 0 : -2;
+}
+
+static int same_but_hsm(const uint8_t* ours, size_t olen, const uint8_t* ref,
+                        size_t rlen, const uint8_t* hhsm)
+{
+    uint8_t        comp[128], buf[WH_AM26XX_DICE_TOKEN_MAX];
+    const uint8_t *po, *pr;
+    size_t         lo, lr, cl, i;
+
+    if (payload_of(ours, olen, &po, &lo) || payload_of(ref, rlen, &pr, &lr))
+        return -1;
+    cl = (size_t)hsm_comp(comp, hhsm);
+    if (lo != lr + cl) return -2;
+    memcpy(buf, po, lo);
+    /* the sw-components array: key 2399 (19 09 5F), array(3) */
+    for (i = 0; i + 4 < lo; i++) {
+        if (buf[i] == 0x19 && buf[i+1] == 0x09 && buf[i+2] == 0x5F) break;
+    }
+    if (i + 4 >= lo || buf[i+3] != 0x83) return -3;
+    if (memcmp(buf + i + 4, comp, cl) != 0) return -4; /* first component */
+    buf[i+3] = 0x82;
+    memmove(buf + i + 4, buf + i + 4 + cl, lo - (i + 4 + cl));
+    return memcmp(buf, pr, lr) == 0 ? 0 : -5;
+}
+
 static int cose_verify(const uint8_t* tok, size_t len, const uint8_t* pub,
                        const uint8_t* chal, size_t chalLen)
 {
@@ -220,8 +288,13 @@ int main(void)
     for (i = 0; i < (int)L0LEN; i++) g_fw[i] = (uint8_t)(i * 7 + (i >> 8));
     for (i = 0; i < 64; i++) chal[i] = (uint8_t)(0xC0 + i);
 
-    /* reference inputs: region = L0 bytes || le32(swrev) */
+    for (i = 0; i < 32; i++) g_hsmHash[i] = (uint8_t)(0x5A + 5 * i);
+
+    /* reference inputs: region = L0 bytes || le32(swrev) || H_HSM. The service
+     * hashes exactly this, so CDI_0, the key and the layer 0 hash of the
+     * token are the reference's. */
     memcpy(g_ref_fw, g_fw, L0LEN);
+    memcpy(g_ref_fw + L0LEN + 4, g_hsmHash, 32);
     g_ref_fw[L0LEN + 0] = (uint8_t)g_rev;
     g_ref_fw[L0LEN + 1] = (uint8_t)(g_rev >> 8);
     g_ref_fw[L0LEN + 2] = (uint8_t)(g_rev >> 16);
@@ -243,8 +316,10 @@ int main(void)
         ret = run_ref(rpub, rtok, &rlen, chal, lens[cl]);
         CHECK(ret == 0);
         CHECK(memcmp(a.pub, rpub, 65) == 0);
-        CHECK(a.tokLen == rlen);
-        CHECK(a.tokLen > 64 && memcmp(a.tok, rtok, a.tokLen - 64) == 0);
+        /* the token differs from dice.c's by the extra component only */
+        CHECK(a.tokLen > rlen);
+        CHECK(same_but_hsm(a.tok, a.tokLen, rtok, rlen, g_hsmHash) == 0);
+        CHECK(a.tokLen <= 520); /* +~100 B for the component; 64 byte nonce: 504 */
         CHECK(cose_verify(a.tok, a.tokLen, a.pub, chal, lens[cl]) == 0);
         CHECK(cose_verify(rtok, rlen, rpub, chal, lens[cl]) == 0);
         if (cl == 0) {
@@ -290,11 +365,40 @@ int main(void)
     CHECK(cose_verify(c.tok, c.tokLen, c.pub, chal, 32) == 0);
     CHECK(c.tokLen < a.tokLen);
 
+    /* H_HSM is bound into the key and shown in the token */
+    CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
+    g_hsmHash[3] ^= 1;
+    CHECK(run_chain(&c, chal, 32, ah, sg, 5, 1) == 0);
+    CHECK(memcmp(a.pub, c.pub, 65) != 0);
+    CHECK(memcmp(a.tok, c.tok, a.tokLen) != 0);
+    g_hsmHash[3] ^= 1;
+    /* the token is the three components in the order hsm, wolfboot, image */
+    CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
+    {
+        const uint8_t* po; size_t lo; size_t k;
+        uint8_t comp[128];
+        int cl = hsm_comp(comp, g_hsmHash);
+
+        CHECK(payload_of(a.tok, a.tokLen, &po, &lo) == 0);
+        for (k = 0; k + cl < lo; k++) if (memcmp(po + k, comp, cl) == 0) break;
+        CHECK(k + cl < lo);
+        CHECK(memmem(po, lo, "wolfboot", 8) > memmem(po, lo, "hsm-firmware", 12));
+        CHECK(memmem(po, lo, "boot-image", 10) > memmem(po, lo, "wolfboot", 8));
+    }
+    printf("token length with 3 components: %u of %u bytes\n",
+           (unsigned)a.tokLen, (unsigned)WH_AM26XX_DICE_TOKEN_MAX);
+
     /* 3. state machine and secrets */
+    g_hsmCalls = 0;
+    setup();
+    CHECK(g_hsmCalls == 1); /* measured at init, once */
+    CHECK(call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) == 0);
+    CHECK(g_hsmCalls == 1); /* not again at L0 */
     setup();
     CHECK(call(WH_AM26XX_SVC_DICE_STATUS, NULL, 0, &st, sizeof(st), &olen) == 0);
     CHECK(st.state == WH_AM26XX_DICE_STATE_IDLE && st.l0Len == L0LEN &&
           st.l0Addr == 0x70002000u);
+    CHECK(st.hsmVerLo == 0x010200A1u && st.hsmVerHi == 0x0102FF55u);
     CHECK(call(WH_AM26XX_SVC_DICE_SEAL, NULL, 0, NULL, 0, NULL) ==
           WH_AM26XX_SVC_ERR_STATE);
     CHECK(call(WH_AM26XX_SVC_DICE_PUBKEY, NULL, 0, tmp, 65, NULL) ==
@@ -388,6 +492,7 @@ int main(void)
               == 0 && st.state == WH_AM26XX_DICE_STATE_FAILED);
         memset(&bad, 0, sizeof(bad));
         bad.deriveUds = plat_uds;
+        bad.hsmMeasure = plat_hsm;
         bad.l0Base = g_fw;
         bad.l0Len = L0LEN;                /* no getSwRev */
         wh_Am26xx_DiceInit(&bad);
@@ -401,6 +506,18 @@ int main(void)
               call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) ==
                   WH_AM26XX_SVC_ERR_STATE);
         bad.deriveUds = plat_uds;
+        bad.hsmMeasure = NULL;            /* no hsmMeasure */
+        wh_Am26xx_DiceInit(&bad);
+        CHECK(g_inited == 0 &&
+              call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) ==
+                  WH_AM26XX_SVC_ERR_STATE);
+        bad.hsmMeasure = plat_hsm;
+        g_hsmFail = 1;                    /* the measurement fails */
+        wh_Am26xx_DiceInit(&bad);
+        CHECK(g_inited == 0 && zero(g_hhsm, 32) &&
+              call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) ==
+                  WH_AM26XX_SVC_ERR_STATE);
+        g_hsmFail = 0;
         bad.l0Base = NULL;                /* no range */
         wh_Am26xx_DiceInit(&bad);
         CHECK(g_inited == 0);

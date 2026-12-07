@@ -50,6 +50,7 @@
 #include <modules/hsmserver/hsm_wolfhsm_service_router.h>
 #include <modules/crypto/crypto_rng_interface.h>
 #include <modules/asset/asset.h>
+#include <modules/hsmserver/hsm_version.h>
 
 #include "wolfssl/wolfcrypt/settings.h"
 #include "wolfssl/wolfcrypt/types.h"
@@ -235,9 +236,53 @@ static int _ServerCryptoCb(int devId, wc_CryptoInfo* info, void* ctx)
 }
 
 #ifdef WH_AM26XX_DICE
+#include "wolfssl/wolfcrypt/sha256.h"
+
 static uint32_t _DiceSwRev(void)
 {
     return gAssetInfo.certSwRevR5SBL;
+}
+
+/* Ranges of the HSMRt's immutable code and read-only data, from the linker
+ * script (RUN_START/RUN_END of the .text and .rodata output sections, see
+ * linker.cmd of the HSMRt makefile directory). .vectors (the M4 vector table,
+ * which the DPL can patch), .data, .bss, the heap, the stacks and the
+ * extension RAM are not measured. */
+extern const uint8_t __HSM_TEXT_START[];
+extern const uint8_t __HSM_TEXT_END[];
+extern const uint8_t __HSM_RODATA_START[];
+extern const uint8_t __HSM_RODATA_END[];
+
+/* H_HSM = SHA-256(.text || .rodata), the HSM firmware as the M4 runs it */
+static int _DiceHsmMeasure(uint8_t out[32])
+{
+    wc_Sha256 sha;
+    int       ret;
+
+    if (((uintptr_t)__HSM_TEXT_END <= (uintptr_t)__HSM_TEXT_START) ||
+        ((uintptr_t)__HSM_RODATA_END <= (uintptr_t)__HSM_RODATA_START)) {
+        return -1;
+    }
+    ret = wc_InitSha256(&sha);
+    if (ret == 0) {
+        ret = wc_Sha256Update(&sha, __HSM_TEXT_START,
+                              (word32)((uintptr_t)__HSM_TEXT_END - (uintptr_t)__HSM_TEXT_START));
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Update(&sha, __HSM_RODATA_START,
+                              (word32)((uintptr_t)__HSM_RODATA_END - (uintptr_t)__HSM_RODATA_START));
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Final(&sha, out);
+    }
+    wc_Sha256Free(&sha);
+    return ret;
+}
+
+/* The 64 bit version HsmClient_getVersion reports */
+static uint64_t _DiceHsmVersion(void)
+{
+    return (uint64_t)HSMRT_VERSION;
 }
 
 /* The chain starts empty at every HSM boot, layer 0 is measured by DICE_L0 */
@@ -248,6 +293,8 @@ static void _DiceInit(void)
     memset(&plat, 0, sizeof(plat));
     plat.deriveUds = wh_Am26xx_DevKeyDeriveDiceUds;
     plat.getSwRev  = _DiceSwRev;
+    plat.hsmMeasure = _DiceHsmMeasure;
+    plat.hsmVersion = _DiceHsmVersion;
     plat.l0Base    = (const uint8_t*)(uintptr_t)WH_AM26XX_DICE_L0_ADDR;
     plat.l0Len     = WH_AM26XX_DICE_L0_LEN;
     plat.l0Addr    = WH_AM26XX_DICE_L0_ADDR;

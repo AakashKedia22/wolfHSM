@@ -581,9 +581,10 @@ AM263Px documentation (`WOLFBOOT_DICE_HAL`).
 
 ```
 wolfBoot (R5F, layer 0)                  HSM
+HSM boot (before any client call)        H_HSM = SHA-256(HSMRt .text || .rodata), measured by the HSM itself
   hal_hsm_init_connect()
-    STATUS ------------------------------> state IDLE, L0 range
-    L0 ----------------------------------> H_L0 = SHA-256(OCRAM[L0_ADDR, +L0_LEN) || le32(SBL sw rev))
+    STATUS ------------------------------> state IDLE, L0 range, HSMRt version
+    L0 ----------------------------------> H_L0 = SHA-256(OCRAM[L0_ADDR, +L0_LEN) || le32(SBL sw rev) || H_HSM)
                                            UDS = device key purpose 0x04
                                            CDI_0 = HKDF(UDS, salt H_L0, "WOLFBOOT-CDI-0")
                                            UEID = 0x01 || SHA-256(UDS); UDS zeroized
@@ -596,8 +597,37 @@ application
     PUBKEY / TOKEN(challenge) / READ ----> COSE_Sign1 (ESP256) built and signed by the HSM
 ```
 
-Same labels and claim layout as wolfBoot `src/dice/dice.c` (pin 957ebf44):
-the host test compares public key and token bytes with that code.
+Same labels and claim layout as wolfBoot `src/dice/dice.c` (pin 957ebf44), with
+one more component (`hsm-firmware`, below). The host test compares the public
+key with that code and the token with it minus that component.
+
+HSM firmware binding (2026-12-07). The HSM measures itself once per HSM boot,
+at `wh_Am26xx_DiceInit()` (the platform hook `whAm26xxDicePlat.hsmMeasure`,
+implemented in `tifs/wh_am26xx_hsmrt.c`), before any L0 call can succeed:
+
+```
+H_HSM = SHA-256( HSMRt .text || HSMRt .rodata )
+H_L0  = SHA-256( OCRAM[L0_ADDR, L0_ADDR + L0_LEN) || le32(certSwRevR5SBL) || H_HSM )
+CDI_0 = HKDF-SHA256(ikm UDS, salt H_L0, info "WOLFBOOT-CDI-0")      (unchanged)
+```
+
+The ranges come from the linker symbols `__HSM_TEXT_START/END` and
+`__HSM_RODATA_START/END` (`RUN_START`/`RUN_END` of the `.text` and `.rodata`
+output sections in the HSMRt `linker.cmd`, wolfhsm-tifs-am263px). `.vectors`
+(the DPL can patch the M4 vector table), `.data`, `.bss`, stacks, heap and the
+extension RAM are not measured. The measurement is deterministic across power
+cycles and changes with any change to HSM code or read-only data (including
+the TIFS parts and the HSMRt version constant). A failing measurement leaves
+the chain failed. The 64 bit HSMRt version (`HsmClient_getVersion`,
+`HSMRT_VERSION`) is returned by STATUS (`hsmVerLo`, `hsmVerHi`) and is not in
+the token: dice.c components have no version claim.
+
+The token has three sw-components, in this order: `hsm-firmware`
+{sha-256, H_HSM, signer-id zeros}, `wolfboot` {sha-256, H_L0, zeros}, `boot-image`
+{sha-256, image hash, signer}. wolfBoot's layer 0 range must not depend on the
+HSMRt image: its size and the linker symbol `_end` are kept out of it (the
+image size is a `.data` variable, `_end` is the end of the HSMRt region), so a
+rebuilt HSMRt changes the key only through H_HSM.
 
 State and errors:
 
@@ -616,7 +646,7 @@ Wire format (little endian, `wh_am26xx_svc.h`):
 
 | Sub-service | Args | Out |
 |---|---|---|
-| STATUS `0` | none | `whAm26xxSvcDiceStatus` (state, layers, flags, l0Addr, l0Len, appVersion, tokenLen) |
+| STATUS `0` | none | `whAm26xxSvcDiceStatus` (state, layers, flags, l0Addr, l0Len, appVersion, tokenLen, hsmVerLo, hsmVerHi) |
 | L0 `1` | none (`WH_DICE_L0_SELF_REPORT`: hash[32]) | none |
 | EXTEND `2` | `whAm26xxSvcDiceExtend`: hash[32], signer[32], version u32, name[16] | none |
 | SEAL `3` | none | none |
@@ -674,15 +704,28 @@ for a release.
 HSM footprint (HW crypto, SHE test image, link map): 3952 bytes of code,
 rodata and data (code/data region free 12880 -> 8928 bytes) and 1024 bytes of
 `.bss` (uninit region free 2744 -> 1720 bytes: token buffer 640, records 176,
-public data, state and the 64 bytes of secrets). No extension RAM.
+public data, state and the 64 bytes of secrets). No extension RAM. With the
+HSM firmware measurement (`hsm-firmware` component, H_HSM, version):
++368 bytes of code and read-only data (free 8928 -> 8560 bytes) and +48 bytes
+of `.bss` (taken from the slack the linker rounds `.bss` up with: 119 -> 71
+bytes, so the uninit region free figure stays 1720 bytes).
 
 Host test: `make -C port/ti/am26xx/test/dice_host WOLFSSL_DIR=<wolfssl>
 WOLFBOOT_DIR=<wolfBoot> WOLFCOSE_DIR=<wolfCOSE at f907071b> run`. It runs the
 service core on the host with a test UDS and compares the public key and the
 token (all but the signature) with the unmodified wolfBoot `dice.c`, verifies
 the COSE_Sign1 with wolfCOSE, and checks the state machine and zeroization.
+The byte comparison with dice.c: the service's layer 0 region is
+`L0 range || le32(rev) || H_HSM`, which is the region the reference hashes, so
+the public key (and `wolfboot` measurement) are equal; the token has one more
+component than dice.c's, so the test removes `hsm-firmware` from it (the array
+count 3 -> 2 and the component bytes) and compares the remaining payload with
+the reference payload, and verifies the signature with wolfCOSE. The test also
+checks that H_HSM changes the key, is measured once at init, and that a
+missing or failing `hsmMeasure` leaves the chain failed.
 `tools/dice_verify.py` verifies a token from a UART log (`cryptography`,
-`cbor2`).
+`cbor2`) and checks the component order (`hsm-firmware`, `wolfboot`,
+`boot-image`); `--expect-hsm-hash` pins H_HSM.
 
 ## Running and tests
 

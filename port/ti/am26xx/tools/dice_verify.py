@@ -82,6 +82,8 @@ def main():
     ap.add_argument("--pubkey")
     ap.add_argument("--challenge")
     ap.add_argument("--expect-app-hash")
+    ap.add_argument("--expect-hsm-hash",
+                    help="H_HSM, the measurement of the hsm-firmware component")
     ap.add_argument("--expect-pubkey")
     a = ap.parse_args()
 
@@ -123,11 +125,29 @@ def main():
         dump(claims)
         comps = claims.get(2399, [])
         names = [c.get(6) for c in comps]
-        if names[:1] != ["wolfboot"]:
-            print("  FAIL: first component is not wolfboot")
+        # components: [0] hsm-firmware, [1] wolfboot, [2] boot-image (absent
+        # when the loader sealed without a verified image)
+        if names[:2] != ["hsm-firmware", "wolfboot"] or len(comps) not in (2, 3):
+            print("  FAIL: components are not hsm-firmware, wolfboot[, image]:",
+                  names)
             rc = 1
+        for c in comps:
+            if c.get(1) != "sha-256" or len(c.get(2, b"")) != 32:
+                print("  FAIL: component", c.get(6), "is not a sha-256 measurement")
+                rc = 1
+        if comps and comps[0].get(5) != bytes(32):
+            print("  FAIL: hsm-firmware signer id is not zero")
+            rc = 1
+        if a.expect_hsm_hash:
+            got = comps[0][2].hex() if comps else None
+            if got != a.expect_hsm_hash.lower():
+                print("  FAIL: hsm-firmware hash %s, expected %s" %
+                      (got, a.expect_hsm_hash))
+                rc = 1
+            else:
+                print("  hsm-firmware hash matches the expected H_HSM")
         if a.expect_app_hash:
-            got = comps[1][2].hex() if len(comps) > 1 else None
+            got = comps[2][2].hex() if len(comps) > 2 else None
             if got != a.expect_app_hash.lower():
                 print("  FAIL: boot-image hash %s, expected %s" %
                       (got, a.expect_app_hash))

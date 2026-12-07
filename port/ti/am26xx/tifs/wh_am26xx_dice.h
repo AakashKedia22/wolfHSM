@@ -27,7 +27,9 @@
  * COSE_Sign1, the claim layout of wolfBoot src/dice/dice.c) with a key
  * derived from the final CDI that no client can use for anything else.
  *
- *   L0      H_L0  = SHA-256(L0 range || le32(SBL software revision))
+ *   INIT    H_HSM = SHA-256(HSM .text || HSM .rodata), measured by the HSM
+ *           itself once per HSM boot (platform hook hsmMeasure)
+ *   L0      H_L0  = SHA-256(L0 range || le32(SBL software revision) || H_HSM)
  *           CDI_0 = HKDF-SHA256(ikm UDS, salt H_L0, info "WOLFBOOT-CDI-0")
  *           UEID  = 0x01 || SHA-256(UDS), then the UDS is zeroized
  *   EXTEND  CDI_1 = HKDF-SHA256(ikm CDI_0, salt image hash, info "WOLFBOOT-CDI")
@@ -81,6 +83,12 @@ typedef struct {
     int (*deriveUds)(uint8_t uds[32]);
     /* Software revision of the SBL certificate, bound into H_L0 */
     uint32_t (*getSwRev)(void);
+    /* Measure the HSM firmware itself (immutable code and read-only data, not
+     * .data/.bss/stacks/heap/extension RAM) into out. Called once by
+     * wh_Am26xx_DiceInit(); the chain stays failed if it is missing or fails. */
+    int (*hsmMeasure)(uint8_t out[32]);
+    /* 64 bit HSMRt version (HsmClient_getVersion); reported by STATUS only */
+    uint64_t (*hsmVersion)(void);
     /* Layer 0 range */
     const uint8_t* l0Base;
     uint32_t       l0Len;

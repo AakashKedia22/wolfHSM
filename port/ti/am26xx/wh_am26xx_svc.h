@@ -240,6 +240,8 @@ typedef struct {
     uint32_t l0Len;
     uint32_t appVersion; /* version the boot image reported (not in the CDI) */
     uint32_t tokenLen;   /* length of the token READ returns, 0 if none */
+    uint32_t hsmVerLo;   /* HSMRt version (HsmClient_getVersion), low word */
+    uint32_t hsmVerHi;   /* and high word (not in the token) */
     uint32_t reserved;
 } whAm26xxSvcDiceStatus;
 

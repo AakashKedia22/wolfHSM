@@ -84,6 +84,8 @@ static uint8_t          g_ueid[DICE_UEID_LEN];
 static uint8_t          g_pub[DICE_PUB_LEN];
 static uint8_t          g_token[DICE_TOKEN_MAX];
 static uint32_t         g_tokenLen;
+static uint8_t          g_hhsm[DICE_HASH_LEN]; /* H_HSM, measured at init */
+static uint64_t         g_hsmVer;
 static whAm26xxDicePlat g_plat;
 
 /* ------------------------------------------------------------------------ */
@@ -215,6 +217,8 @@ static void _CTstr(cbor* c, const char* s, uint32_t n)
 
 /* ---- claims and token ---- */
 
+/* isL0: 1 = wolfBoot (all-zero signer, as dice.c), 2 = the HSM firmware (also
+ * zero signer: the HSM measures itself, there is no signer to name) */
 static void _EncComponent(cbor* c, const diceRecord* r, int isL0)
 {
     static const uint8_t zeros[DICE_HASH_LEN] = {0};
@@ -273,7 +277,16 @@ static int _EncPayload(uint8_t* buf, uint32_t cap, const uint8_t* chal,
     _CUint(&c, WH_AM26XX_DICE_LIFECYCLE_SECURED);
 #endif
     _CUint(&c, PSA_IAT_CLAIM_SW_COMPONENTS);
-    _CArray(&c, g_layers);
+    /* component [0] is the HSM firmware, then wolfBoot, then the boot image */
+    _CArray(&c, g_layers + 1u);
+    {
+        diceRecord hsm;
+
+        memset(&hsm, 0, sizeof(hsm));
+        memcpy(hsm.name, "hsm-firmware", 12);
+        memcpy(hsm.hash, g_hhsm, DICE_HASH_LEN);
+        _EncComponent(&c, &hsm, 2);
+    }
     for (i = 0; i < g_layers; i++) {
         _EncComponent(&c, &g_rec[i], i == 0);
     }
@@ -449,6 +462,10 @@ static int _L0(const uint8_t* in, uint32_t inLen)
         ret = wc_Sha256Update(&sha, le, 4);
     }
     if (ret == 0) {
+        /* bind the HSM firmware measured at init */
+        ret = wc_Sha256Update(&sha, g_hhsm, DICE_HASH_LEN);
+    }
+    if (ret == 0) {
         ret = wc_Sha256Final(&sha, h0);
     }
     wc_Sha256Free(&sha);
@@ -582,16 +599,25 @@ void wh_Am26xx_DiceInit(const whAm26xxDicePlat* plat)
     memset(g_pub, 0, sizeof(g_pub));
     memset(g_token, 0, sizeof(g_token));
     memset(&g_plat, 0, sizeof(g_plat));
+    memset(g_hhsm, 0, sizeof(g_hhsm));
+    g_hsmVer   = 0;
     g_tokenLen = 0;
     g_layers   = 0;
     g_inited   = 0;
     g_state    = WH_AM26XX_DICE_STATE_FAILED;
     /* Without every hook the chain cannot be measured: stay failed */
     if ((plat == NULL) || (plat->deriveUds == NULL) ||
-        (plat->getSwRev == NULL) || (plat->l0Base == NULL) ||
-        (plat->l0Len == 0)) {
+        (plat->getSwRev == NULL) || (plat->hsmMeasure == NULL) ||
+        (plat->l0Base == NULL) || (plat->l0Len == 0)) {
         return;
     }
+    /* The HSM measures itself once, before any L0 call can succeed. A failing
+     * measurement leaves the chain failed. */
+    if (plat->hsmMeasure(g_hhsm) != 0) {
+        memset(g_hhsm, 0, sizeof(g_hhsm));
+        return;
+    }
+    g_hsmVer = (plat->hsmVersion != NULL) ? plat->hsmVersion() : 0;
     g_plat   = *plat;
     g_state  = WH_AM26XX_DICE_STATE_IDLE;
     g_inited = 1;
@@ -633,6 +659,8 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t subSvcId,
         st.l0Len      = g_plat.l0Len;
         st.appVersion = (g_layers > 1) ? g_rec[1].version : 0;
         st.tokenLen   = g_tokenLen;
+        st.hsmVerLo   = (uint32_t)g_hsmVer;
+        st.hsmVerHi   = (uint32_t)(g_hsmVer >> 32);
         memcpy(out, &st, sizeof(st));
         *outLen = (uint32_t)sizeof(st);
         return WH_AM26XX_SVC_ERR_NONE;
