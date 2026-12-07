@@ -350,4 +350,119 @@ int wh_Am26xx_SvcKeyringExport(whClientContext* c, uint8_t* image,
     return WH_ERROR_OK;
 }
 
+/* ---- DICE ---- */
+
+int wh_Am26xx_DiceStatus(whClientContext* c, whAm26xxSvcDiceStatus* st,
+                         int32_t* out_errCode)
+{
+    if (st == NULL) {
+        return WH_ERROR_BADARGS;
+    }
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_STATUS,
+                            NULL, 0, st, (uint32_t)sizeof(*st), out_errCode);
+}
+
+int wh_Am26xx_DiceL0(whClientContext* c, const uint8_t* selfReportHash,
+                     int32_t* out_errCode)
+{
+    whAm26xxSvcDiceL0Args a;
+
+    if (selfReportHash == NULL) {
+        return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_L0,
+                                NULL, 0, NULL, 0, out_errCode);
+    }
+    memcpy(a.hash, selfReportHash, sizeof(a.hash));
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_L0, &a,
+                            (uint32_t)sizeof(a), NULL, 0, out_errCode);
+}
+
+int wh_Am26xx_DiceExtend(whClientContext* c, const uint8_t* hash,
+                         const uint8_t* signer, uint32_t version,
+                         const char* name, int32_t* out_errCode)
+{
+    whAm26xxSvcDiceExtend a;
+    size_t                n = 0;
+
+    if ((hash == NULL) || (signer == NULL)) {
+        return WH_ERROR_BADARGS;
+    }
+    memset(&a, 0, sizeof(a));
+    memcpy(a.hash, hash, sizeof(a.hash));
+    memcpy(a.signer, signer, sizeof(a.signer));
+    a.version = version;
+    if (name != NULL) {
+        while ((n < sizeof(a.name)) && (name[n] != '\0')) {
+            n++;
+        }
+        if (n >= sizeof(a.name)) {
+            return WH_ERROR_BADARGS;
+        }
+        memcpy(a.name, name, n);
+    }
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_EXTEND,
+                            &a, (uint32_t)sizeof(a), NULL, 0, out_errCode);
+}
+
+int wh_Am26xx_DiceSeal(whClientContext* c, int32_t* out_errCode)
+{
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_SEAL,
+                            NULL, 0, NULL, 0, out_errCode);
+}
+
+int wh_Am26xx_DiceGetPubKey(whClientContext* c,
+                            uint8_t pub[WH_AM26XX_DICE_PUBKEY_LEN],
+                            int32_t* out_errCode)
+{
+    if (pub == NULL) {
+        return WH_ERROR_BADARGS;
+    }
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_PUBKEY,
+                            NULL, 0, pub, WH_AM26XX_DICE_PUBKEY_LEN,
+                            out_errCode);
+}
+
+int wh_Am26xx_DiceGetToken(whClientContext* c, const uint8_t* challenge,
+                           uint32_t challengeLen, uint8_t* buf, uint32_t cap,
+                           uint32_t* outLen, int32_t* out_errCode)
+{
+    whAm26xxSvcDiceToken   tk;
+    whAm26xxSvcDiceRead    rd;
+    uint32_t               off = 0;
+    int                    ret;
+
+    if ((challenge == NULL) || (buf == NULL) || (outLen == NULL) ||
+        (out_errCode == NULL)) {
+        return WH_ERROR_BADARGS;
+    }
+    *outLen = 0;
+    ret = _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_TOKEN,
+                           challenge, challengeLen, &tk, (uint32_t)sizeof(tk),
+                           out_errCode);
+    if ((ret != WH_ERROR_OK) || (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
+        return ret;
+    }
+    if ((tk.tokenLen == 0) || (tk.tokenLen > cap)) {
+        return WH_ERROR_BUFFER_SIZE;
+    }
+    while (off < tk.tokenLen) {
+        uint32_t n = tk.tokenLen - off;
+
+        if (n > WH_AM26XX_SVC_DATA_MAX) {
+            n = WH_AM26XX_SVC_DATA_MAX;
+        }
+        memset(&rd, 0, sizeof(rd));
+        rd.offset = off;
+        rd.len    = n;
+        ret = _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_READ,
+                               &rd, (uint32_t)sizeof(rd), buf + off, n,
+                               out_errCode);
+        if ((ret != WH_ERROR_OK) || (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
+            return ret;
+        }
+        off += n;
+    }
+    *outLen = tk.tokenLen;
+    return WH_ERROR_OK;
+}
+
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */

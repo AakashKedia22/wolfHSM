@@ -104,6 +104,7 @@ dereference client pointers for these services.
 | `0x0004` | SWREV: software revision (anti-rollback) | READ; WRITE only with `WH_AM26XX_SVC_ENABLE_SWREV_WRITE` |
 | `0x0005` | DEVKEY: device key status (read-only, see Device keys) | none |
 | `0x0006` | KEYRING: sealed NVM keyring export for persistence | STATUS, EXPORT, READ (see Key persistence in OSPI) |
+| `0x0007` | DICE: measured boot chain and attestation token | STATUS, L0, EXTEND, SEAL, PUBKEY, TOKEN, READ (see DICE) |
 | `0x8000` and up | Application services | Registered with `wh_Am26xx_SvcRegisterHandler()` |
 
 OTP writes and locks are irreversible eFuse writes. Keep
@@ -157,6 +158,7 @@ Purposes:
 | `0x01` | STORE | In use. Seals the NVM keyring image (see Key persistence in OSPI). |
 | `0x02` | WRAP | In use. wolfHSM keywrap server key. |
 | `0x03` | SHE_SECRET | Reserved. SHE SECRET_KEY derived from the KEK (P4). |
+| `0x04` | DICE_UDS | In use. DICE unique device secret (see DICE). Derived on demand into a stack buffer of the DICE service and zeroized there, never stored. |
 
 Device wrap key. It is a fixed, by-value port key, ID 1
 (`WH_AM26XX_PORTKEY_DEVWRAP`). Clients use `WH_CLIENT_KEYID_MAKE_PORT(1)`. All
@@ -567,6 +569,110 @@ Gotchas:
 - Do not run the `clean` target of a TIFS example or of the stock HSMRt. It
   writes an old image into the MCU+ SDK `hsmRtImg.h`. The port's HSMRt `clean`
   does not.
+
+## DICE
+
+The HSM runs a DICE chain for the boot loader (wolfBoot as the HS-signed SBL).
+It measures the loader itself, holds all secrets, and builds and signs the
+attestation token, so an untrusted application cannot forge claims. Service
+`WH_AM26XX_SVC_DICE` (`0x0007`), code in `tifs/wh_am26xx_dice.{c,h}`, built with
+`WH_DICE=yes` (default). The design and the wolfBoot side are in the wolfBoot
+AM263Px documentation (`WOLFBOOT_DICE_HAL`).
+
+```
+wolfBoot (R5F, layer 0)                  HSM
+  hal_hsm_init_connect()
+    STATUS ------------------------------> state IDLE, L0 range
+    L0 ----------------------------------> H_L0 = SHA-256(OCRAM[L0_ADDR, +L0_LEN) || le32(SBL sw rev))
+                                           UDS = device key purpose 0x04
+                                           CDI_0 = HKDF(UDS, salt H_L0, "WOLFBOOT-CDI-0")
+                                           UEID = 0x01 || SHA-256(UDS); UDS zeroized
+  verify the boot image (wolfHSM SHA-256, ECDSA)
+    EXTEND(hash, signer, version, name) -> CDI_1 = HKDF(CDI_0, salt hash, "WOLFBOOT-CDI")
+    SEAL --------------------------------> IAK d = HKDF(HKDF(CDI_1, "WOLFBOOT-IAK"), "WOLFBOOT-IAK-KEY"), mod n
+                                           Q = d*G on the PKA, CDI zeroized, chain frozen
+  jump to the application
+application
+    PUBKEY / TOKEN(challenge) / READ ----> COSE_Sign1 (ESP256) built and signed by the HSM
+```
+
+Same labels and claim layout as wolfBoot `src/dice/dice.c` (pin 957ebf44):
+the host test compares public key and token bytes with that code.
+
+State and errors:
+
+| State | Reached by | Allowed next |
+|---|---|---|
+| IDLE | HSM boot | STATUS, L0 |
+| L0 | L0 | STATUS, EXTEND, SEAL |
+| EXTENDED | EXTEND | STATUS, SEAL |
+| SEALED | SEAL | STATUS, PUBKEY, TOKEN, READ |
+| FAILED | a crypto step failed | STATUS only |
+
+A call in the wrong state returns `WH_AM26XX_SVC_ERR_STATE` (5) and changes
+nothing. Only POR resets the chain. TOKEN and PUBKEY are refused before SEAL.
+
+Wire format (little endian, `wh_am26xx_svc.h`):
+
+| Sub-service | Args | Out |
+|---|---|---|
+| STATUS `0` | none | `whAm26xxSvcDiceStatus` (state, layers, flags, l0Addr, l0Len, appVersion, tokenLen) |
+| L0 `1` | none (`WH_DICE_L0_SELF_REPORT`: hash[32]) | none |
+| EXTEND `2` | `whAm26xxSvcDiceExtend`: hash[32], signer[32], version u32, name[16] | none |
+| SEAL `3` | none | none |
+| PUBKEY `4` | none | 65 bytes, X9.63 |
+| TOKEN `5` | challenge, 32, 48 or 64 bytes | `whAm26xxSvcDiceToken`: tokenLen u32 |
+| READ `6` | `whAm26xxSvcDiceRead`: offset, len | token bytes (at most `WH_AM26XX_SVC_DATA_MAX`) |
+
+Client: `wh_Am26xx_DiceStatus/L0/Extend/Seal/GetPubKey/GetToken()`
+(`GetToken` sends TOKEN and loops READ).
+
+Secrets. UDS, CDI and the IAK private key are never returned, logged or stored
+outside HSM RAM. The UDS lives on the stack of the L0 handler and is zeroized
+at the end of L0. The CDI is in `.bss` and is zeroized at SEAL. The IAK private
+key is in `.bss`, used only by TOKEN, and is not a wolfHSM key: no client can ask
+it to sign anything else. Records, UEID, public key and token buffer are not
+secret and sit in the extension RAM. A failing step zeroizes everything and the
+chain stays failed until reset.
+
+Layer 0. `WH_AM26XX_DICE_L0_ADDR` / `WH_AM26XX_DICE_L0_LEN` (HSM makefile
+variables of the same name, default `0x70002000` and `0x18000`) name the OCRAM
+range the HSM hashes itself, with the M4 reading bank 0 directly. wolfBoot's
+linker script places `.vectors`, `.text` and `.rodata` contiguously in it, zero
+padded, with `.data`, `.bss`, stacks and heap after it
+(`AM263PX_DICE_L0_LEN` in the wolfBoot makefile). The two must agree: wolfBoot
+reads the range from STATUS before L0 and refuses to boot on a mismatch. Any
+change to wolfBoot's code or read-only data, or to the SBL software revision,
+changes the layer 0 hash and so every later key.
+
+Trust argument. Only MPK-signed SBLs run. Each calls L0, verifies, EXTENDs and
+SEALs before it jumps, and on a failed verify it SEALs without EXTEND (the token
+shows no boot image) and halts. Code that runs after SEAL cannot change the
+chain. A signed SBL that skipped SEAL could still EXTEND later, so wolfBoot
+must always SEAL, and the HSM refuses TOKEN until sealed.
+
+Not in the token. The boot image version and signer are reported by EXTEND and
+shown in the token as the signer of `boot-image`. The version is only returned
+by STATUS: dice.c has no version claim and the claim layout is kept identical to
+it. The CDI does not include signer or version, as in dice.c.
+
+`WH_DICE_L0_SELF_REPORT=yes` (bring-up only, off by default) lets the client
+supply the layer 0 hash. The token's lifecycle claim then says
+`0x4000`, not secured, and STATUS sets `WH_AM26XX_DICE_FLAG_SELF_REPORT`. Never
+for a release.
+
+HSM footprint (HW crypto, SHE test image, link map): 3744 bytes of code,
+rodata and data (code/data region free 12880 -> 9136 bytes), 64 bytes of `.bss`
+(the CDI and the IAK private key, inside the existing `.bss` rounding), 948
+bytes of extension RAM.
+
+Host test: `make -C port/ti/am26xx/test/dice_host WOLFSSL_DIR=<wolfssl>
+WOLFBOOT_DIR=<wolfBoot> WOLFCOSE_DIR=<wolfCOSE at f907071b> run`. It runs the
+service core on the host with a test UDS and compares the public key and the
+token (all but the signature) with the unmodified wolfBoot `dice.c`, verifies
+the COSE_Sign1 with wolfCOSE, and checks the state machine and zeroization.
+`tools/dice_verify.py` verifies a token from a UART log (`cryptography`,
+`cbor2`).
 
 ## Running and tests
 

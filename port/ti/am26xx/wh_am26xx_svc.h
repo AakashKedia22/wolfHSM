@@ -68,6 +68,7 @@
 #define WH_AM26XX_SVC_SWREV   0x0004u /* software revision (anti-rollback) */
 #define WH_AM26XX_SVC_DEVKEY  0x0005u /* device key status (no key material) */
 #define WH_AM26XX_SVC_KEYRING 0x0006u /* sealed keyring export for persistence */
+#define WH_AM26XX_SVC_DICE    0x0007u /* DICE: measured boot chain, attestation */
 #define WH_AM26XX_SVC_USER_START 0x8000u
 
 /* Sub-services of WH_AM26XX_SVC_OTP */
@@ -92,6 +93,8 @@
 #define WH_AM26XX_SVC_ERR_INVALID_ARGS    2 /* bad argLen or argument value */
 #define WH_AM26XX_SVC_ERR_FAILED          3 /* the TIFS module call failed */
 #define WH_AM26XX_SVC_ERR_DISABLED        4 /* compiled out on the server */
+#define WH_AM26XX_SVC_ERR_STATE           5 /* call not allowed in the current
+                                             * state (DICE chain order) */
 
 /* -------------------------------------------------------------------------
  * Message layout, carried in whMessageCustomCb_Data.buffer
@@ -198,6 +201,72 @@ typedef struct {
     uint32_t len; /* at most WH_AM26XX_SVC_DATA_MAX */
 } whAm26xxSvcKeyringRead;
 
+
+/* -------------------------------------------------------------------------
+ * DICE service (WH_AM26XX_SVC_DICE), see tifs/wh_am26xx_dice.h
+ * The HSM measures the first mutable code (wolfBoot, layer 0) itself, holds
+ * the UDS and CDIs, and builds and signs the attestation token. No call
+ * returns secret material.
+ * -------------------------------------------------------------------------*/
+#define WH_AM26XX_SVC_DICE_STATUS 0x0000u /* out whAm26xxSvcDiceStatus */
+#define WH_AM26XX_SVC_DICE_L0     0x0001u /* measure layer 0, derive CDI_0 */
+#define WH_AM26XX_SVC_DICE_EXTEND 0x0002u /* args whAm26xxSvcDiceExtend */
+#define WH_AM26XX_SVC_DICE_SEAL   0x0003u /* freeze the chain, derive the IAK */
+#define WH_AM26XX_SVC_DICE_PUBKEY 0x0004u /* out 65 bytes, X9.63 */
+#define WH_AM26XX_SVC_DICE_TOKEN  0x0005u /* args challenge, out whAm26xxSvcDiceToken */
+#define WH_AM26XX_SVC_DICE_READ   0x0006u /* args whAm26xxSvcDiceRead, out token bytes */
+
+/* whAm26xxSvcDiceStatus.state */
+#define WH_AM26XX_DICE_STATE_IDLE     0u /* nothing measured since POR */
+#define WH_AM26XX_DICE_STATE_L0       1u /* layer 0 measured, CDI_0 held */
+#define WH_AM26XX_DICE_STATE_EXTENDED 2u /* layer 1 (boot image) measured */
+#define WH_AM26XX_DICE_STATE_SEALED   3u /* chain frozen, IAK ready */
+#define WH_AM26XX_DICE_STATE_FAILED   4u /* a step failed, secrets zeroized */
+
+/* whAm26xxSvcDiceStatus.flags */
+#define WH_AM26XX_DICE_FLAG_SELF_REPORT 0x01u /* bring-up: layer 0 hash supplied
+                                               * by the client, NOT measured */
+
+#define WH_AM26XX_DICE_HASH_LEN      32u
+#define WH_AM26XX_DICE_NAME_LEN      16u
+#define WH_AM26XX_DICE_PUBKEY_LEN    65u
+#define WH_AM26XX_DICE_TOKEN_MAX     640u /* token buffer on the HSM */
+
+typedef struct {
+    uint32_t state;      /* WH_AM26XX_DICE_STATE_* */
+    uint32_t layers;     /* layers measured: 0, 1 (wolfBoot) or 2 (+ boot image) */
+    uint32_t flags;      /* WH_AM26XX_DICE_FLAG_* */
+    uint32_t l0Addr;     /* layer 0 range the HSM measures */
+    uint32_t l0Len;
+    uint32_t appVersion; /* version the boot image reported (not in the CDI) */
+    uint32_t tokenLen;   /* length of the token READ returns, 0 if none */
+    uint32_t reserved;
+} whAm26xxSvcDiceStatus;
+
+/* EXTEND args. name is the component description in the token, NUL padded
+ * (1 to 15 printable characters), empty selects "boot-image". */
+typedef struct {
+    uint8_t  hash[WH_AM26XX_DICE_HASH_LEN];   /* image hash (HDR_HASH) */
+    uint8_t  signer[WH_AM26XX_DICE_HASH_LEN]; /* SHA-256 of the signing key */
+    uint32_t version;
+    char     name[WH_AM26XX_DICE_NAME_LEN];
+} whAm26xxSvcDiceExtend;
+
+/* L0 args with WH_AM26XX_DICE_L0_SELF_REPORT builds only: the hash claimed */
+typedef struct {
+    uint8_t hash[WH_AM26XX_DICE_HASH_LEN];
+} whAm26xxSvcDiceL0Args;
+
+/* TOKEN: args are the challenge bytes (32, 48 or 64) */
+typedef struct {
+    uint32_t tokenLen;
+} whAm26xxSvcDiceToken;
+
+typedef struct {
+    uint32_t offset;
+    uint32_t len; /* at most WH_AM26XX_SVC_DATA_MAX */
+} whAm26xxSvcDiceRead;
+
 /* whAm26xxSvcDevKeyStatus.flags */
 #define WH_AM26XX_DEVKEY_FLAG_KEYS     0x01u /* keys derived, self-test passed */
 #define WH_AM26XX_DEVKEY_FLAG_FIREWALL 0x02u /* extension RAM firewalled */
@@ -294,6 +363,24 @@ int wh_Am26xx_SvcKeyringStatus(whClientContext* c,
 int wh_Am26xx_SvcKeyringExport(whClientContext* c, uint8_t* image,
                                uint32_t cap, whAm26xxSvcKeyringInfo* info,
                                int32_t* out_errCode);
+
+/* DICE (WH_AM26XX_SVC_DICE). Status, L0, Extend and Seal are meant for the
+ * boot loader; the rest for the application. GetToken sends TOKEN, then reads
+ * the token with READ in chunks into buf (cap bytes). */
+int wh_Am26xx_DiceStatus(whClientContext* c, whAm26xxSvcDiceStatus* st,
+                         int32_t* out_errCode);
+int wh_Am26xx_DiceL0(whClientContext* c, const uint8_t* selfReportHash,
+                     int32_t* out_errCode);
+int wh_Am26xx_DiceExtend(whClientContext* c, const uint8_t* hash,
+                         const uint8_t* signer, uint32_t version,
+                         const char* name, int32_t* out_errCode);
+int wh_Am26xx_DiceSeal(whClientContext* c, int32_t* out_errCode);
+int wh_Am26xx_DiceGetPubKey(whClientContext* c,
+                            uint8_t pub[WH_AM26XX_DICE_PUBKEY_LEN],
+                            int32_t* out_errCode);
+int wh_Am26xx_DiceGetToken(whClientContext* c, const uint8_t* challenge,
+                           uint32_t challengeLen, uint8_t* buf, uint32_t cap,
+                           uint32_t* outLen, int32_t* out_errCode);
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */
 
 #endif /* !PORT_TI_AM26XX_WH_AM26XX_SVC_H_ */

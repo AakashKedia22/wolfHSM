@@ -36,6 +36,25 @@ DEFINES_common += -DWH_AM26XX_SHE_TEST
 endif
 endif
 
+# DICE service (default on): the HSM measures wolfBoot (layer 0, the OCRAM
+# range WH_AM26XX_DICE_L0_ADDR + WH_AM26XX_DICE_L0_LEN), holds the UDS and CDIs
+# and signs the attestation token. The range must be the one wolfBoot's linker
+# script reserves (AM263PX_DICE_L0_LEN in the wolfBoot makefile).
+# WH_DICE_L0_SELF_REPORT=yes: bring-up only, wolfBoot supplies the layer 0
+# hash and nothing is measured (the token says so, never for a release).
+WH_DICE ?= yes
+WH_AM26XX_DICE_L0_ADDR ?= 0x70002000
+WH_AM26XX_DICE_L0_LEN ?= 0x18000
+WH_DICE_L0_SELF_REPORT ?= no
+ifeq ($(WH_DICE),yes)
+DEFINES_common += -DWH_AM26XX_DICE \
+	-DWH_AM26XX_DICE_L0_ADDR=$(WH_AM26XX_DICE_L0_ADDR)u \
+	-DWH_AM26XX_DICE_L0_LEN=$(WH_AM26XX_DICE_L0_LEN)u
+ifeq ($(WH_DICE_L0_SELF_REPORT),yes)
+DEFINES_common += -DWH_AM26XX_DICE_L0_SELF_REPORT
+endif
+endif
+
 ifeq ($(wildcard $(WOLFSSL_PATH)/wolfcrypt/src/aes.c),)
 $(error wolfSSL not found at WOLFSSL_PATH=$(WOLFSSL_PATH))
 endif
@@ -54,6 +73,10 @@ WH_PORT_FILES := \
 	wh_am26xx_keyload.c \
 	wh_am26xx_keyring.c \
 	wh_am26xx_blobstore_fmt.c \
+
+ifeq ($(WH_DICE),yes)
+WH_PORT_FILES += wh_am26xx_dice.c
+endif
 
 # wolfHSM core (client sources compile to nothing without
 # WOLFHSM_CFG_ENABLE_CLIENT, so leave them out)
@@ -204,7 +227,10 @@ WH_TIFS_STAMP := obj/$(PROFILE)/wolfhsm_service.stamp
 WH_CFG_FILE := obj/$(PROFILE)/wolfhsm_options.txt
 WH_CFG := WH_HW_CRYPTO=$(WH_HW_CRYPTO) WH_EXTRA_DEFINES=$(WH_EXTRA_DEFINES) \
 	WH_LIB_OPT=$(WH_LIB_OPT) WH_RSA=$(WH_RSA) WH_SHE=$(WH_SHE) \
-	WH_SHE_TEST=$(WH_SHE_TEST)
+	WH_SHE_TEST=$(WH_SHE_TEST) WH_DICE=$(WH_DICE) \
+	WH_AM26XX_DICE_L0_ADDR=$(WH_AM26XX_DICE_L0_ADDR) \
+	WH_AM26XX_DICE_L0_LEN=$(WH_AM26XX_DICE_L0_LEN) \
+	WH_DICE_L0_SELF_REPORT=$(WH_DICE_L0_SELF_REPORT)
 $(shell mkdir -p $(dir $(WH_CFG_FILE)); \
 	[ "`cat $(WH_CFG_FILE) 2>/dev/null`" = "$(WH_CFG)" ] || \
 	echo "$(WH_CFG)" > $(WH_CFG_FILE))

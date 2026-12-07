@@ -51,7 +51,7 @@ limits on distributing binaries.
 | `source/security/security_common/drivers/hsmclient/hsmclient.c` | changed | `HsmClient_WolfHsmService()`: request CRC, cache maintenance, physical addresses through the driver host buffer, response struct and payload CRC checks. |
 | `source/security/security_common/drivers/hsmclient/hsmclient.h` | changed | `WolfHsmServiceReq_t` (same layout as the TIFS router), `HSM_WOLFHSM_SVC_ID_*`, `HSM_WOLFHSM_ERR_*`, `HsmClient_WolfHsmService()` prototype. |
 | `source/security/security_common/drivers/hsmclient/hsmclient_msg.h` | changed | `HSM_MSG_WOLFHSM_SERVICE` (`0xA002`). |
-| `source/security/security_common/drivers/hsmclient/soc/am263px/hsmRtImg.h` | generated, on the fork (`d7d4ff55a`) | HSMRt image with the wolfHSM service (HS-SE, `WH_SHE_TEST=yes`, keyring fix), written by `make install` of the HSMRt build. |
+| `source/security/security_common/drivers/hsmclient/soc/am263px/hsmRtImg.h` | generated, on the fork (`d7d4ff55a`) | HSMRt image with the wolfHSM service (HS-SE, `WH_SHE_TEST=yes`, keyring fix), written by `make install` of the HSMRt build. The DICE service (`WH_DICE=yes`, `tifs/wh_am26xx_dice.c`) needs no TIFS file change, so a build with it changes this image only. |
 | `examples/drivers/hsmclient/hsm_services/am263px-cc/r5fss0-0_nortos/ti-arm-clang/makefile` | changed | Includes `port/ti/am26xx/mcu/wolfhsm_client.mak` when `WOLFHSM_PATH` is set. |
 | `examples/drivers/hsmclient/hsm_services/hsm_client_app.c` | changed | Runs `wh_Am26xx_ClientTest()` instead of the demo when `WH_AM26XX_CLIENT_TEST` is defined. |
 | `examples/drivers/hsmclient/hsm_services/am263px-cc/r5fss0-0_nortos/example.syscfg` | changed | OSPI0, 1S-1S-1S, direct access (DAC) enabled, for the R5F blob store writer. |

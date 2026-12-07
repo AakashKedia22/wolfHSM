@@ -77,6 +77,9 @@
 #include "wh_am26xx_devkey.h"
 #include "wh_am26xx_keyload.h"
 #include "wh_am26xx_keyring.h"
+#ifdef WH_AM26XX_DICE
+#include "wh_am26xx_dice.h"
+#endif
 
 /* SIPC core IDs of the client cores, one wolfHSM server context each */
 #ifndef WH_AM26XX_HSMRT_CLIENT_CORES
@@ -231,6 +234,27 @@ static int _ServerCryptoCb(int devId, wc_CryptoInfo* info, void* ctx)
 #endif
 }
 
+#ifdef WH_AM26XX_DICE
+static uint32_t _DiceSwRev(void)
+{
+    return gAssetInfo.certSwRevR5SBL;
+}
+
+/* The chain starts empty at every HSM boot, layer 0 is measured by DICE_L0 */
+static void _DiceInit(void)
+{
+    whAm26xxDicePlat plat;
+
+    memset(&plat, 0, sizeof(plat));
+    plat.deriveUds = wh_Am26xx_DevKeyDeriveDiceUds;
+    plat.getSwRev  = _DiceSwRev;
+    plat.l0Base    = (const uint8_t*)(uintptr_t)WH_AM26XX_DICE_L0_ADDR;
+    plat.l0Len     = WH_AM26XX_DICE_L0_LEN;
+    plat.l0Addr    = WH_AM26XX_DICE_L0_ADDR;
+    wh_Am26xx_DiceInit(&plat);
+}
+#endif
+
 static int _DevKeysInit(void)
 {
     whPortKeyConfig cfg;
@@ -336,6 +360,11 @@ int32_t HsmServer_wolfHsmInit(void)
     if (rc == 0) {
         rc = _DevKeysInit();
     }
+#ifdef WH_AM26XX_DICE
+    if (rc == 0) {
+        _DiceInit();
+    }
+#endif
     if (rc == 0) {
         rc = _NvmInit();
     }

@@ -98,6 +98,30 @@ static int _IsZero(const uint8_t* buf, uint32_t len)
     return acc == 0;
 }
 
+int wh_Am26xx_DevKeyDeriveDiceUds(uint8_t* out)
+{
+    uint8_t again[WH_AM26XX_DEVKEY_LEN];
+    int     ret;
+
+    if (out == NULL) {
+        return -1;
+    }
+    ret = _Derive(WH_AM26XX_DEVKEY_DICE_UDS, out);
+    /* The derivation repeats and does not give an all-zero secret */
+    if (ret == 0) {
+        ret = _Derive(WH_AM26XX_DEVKEY_DICE_UDS, again);
+    }
+    if ((ret == 0) && ((memcmp(again, out, sizeof(again)) != 0) ||
+                       _IsZero(out, WH_AM26XX_DEVKEY_LEN))) {
+        ret = -1;
+    }
+    wh_Utils_ForceZero(again, sizeof(again));
+    if (ret != 0) {
+        wh_Utils_ForceZero(out, WH_AM26XX_DEVKEY_LEN);
+    }
+    return ret;
+}
+
 int wh_Am26xx_DevKeyInit(void)
 {
     uint8_t check[WH_AM26XX_DEVKEY_LEN];

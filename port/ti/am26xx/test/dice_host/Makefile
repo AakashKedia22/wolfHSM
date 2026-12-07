@@ -1,0 +1,48 @@
+# Host unit test of the DICE service core (tifs/wh_am26xx_dice.c) against the
+# reference wolfBoot src/dice/dice.c.
+#   make -C port/ti/am26xx/test/dice_host WOLFSSL_DIR=<wolfssl> \
+#        WOLFBOOT_DIR=<wolfBoot> WOLFCOSE_DIR=<wolfCOSE at f907071b> run
+HERE        := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+AM26XX      := $(abspath $(HERE)/../..)
+WOLFHSM_DIR ?= $(abspath $(AM26XX)/../../..)
+WOLFSSL_DIR ?= $(abspath $(WOLFHSM_DIR)/../wolfssl)
+WOLFBOOT_DIR ?= $(abspath $(WOLFHSM_DIR)/../wolfBoot)
+WOLFCOSE_DIR ?= $(WOLFBOOT_DIR)/lib/wolfCOSE
+BUILD       ?= $(HERE)/build
+CC ?= cc
+
+INC = -I$(HERE) -I$(AM26XX)/tifs -I$(WOLFHSM_DIR) -I$(WOLFSSL_DIR)
+DEF = -DWOLFHSM_CFG -DWOLFSSL_USER_SETTINGS -DWOLFHSM_CFG_ENABLE_SERVER
+CF_LIB = -std=gnu99 -O1 -g -w $(INC) $(DEF)
+CF_OWN = -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $(INC) $(DEF)
+CF_COSE = -std=gnu99 -O1 -g -w -I$(WOLFCOSE_DIR)/include $(INC) $(DEF) \
+          -DWOLFCOSE_LEAN -DWOLFCOSE_ENABLE_EXT_SIGN
+CF_REF = $(CF_COSE) -I$(HERE)/shadow -I$(WOLFBOOT_DIR)/include \
+         -DWOLFBOOT_DICE_C='"$(WOLFBOOT_DIR)/src/dice/dice.c"'
+
+WC_SRC := $(wildcard $(WOLFSSL_DIR)/wolfcrypt/src/*.c)
+COSE_SRC := $(wildcard $(WOLFCOSE_DIR)/src/*.c)
+OBJS := $(patsubst %.c,$(BUILD)/wc/%.o,$(notdir $(WC_SRC))) \
+        $(patsubst %.c,$(BUILD)/cose/%.o,$(notdir $(COSE_SRC))) \
+        $(BUILD)/ref_dice.o $(BUILD)/test_dice.o
+vpath %.c $(WOLFSSL_DIR)/wolfcrypt/src $(WOLFCOSE_DIR)/src $(HERE)
+
+.PHONY: run clean
+run: $(BUILD)/test_dice
+	$(BUILD)/test_dice
+
+$(BUILD)/test_dice: $(OBJS)
+	@$(CC) -o $@ $^ -lm
+$(BUILD)/wc/%.o: %.c | $(BUILD)/wc
+	@echo CC $(notdir $<)
+	@$(CC) $(CF_LIB) -c -o $@ $<
+$(BUILD)/cose/%.o: %.c | $(BUILD)/cose
+	@$(CC) $(CF_COSE) -c -o $@ $<
+$(BUILD)/ref_dice.o: ref_dice.c | $(BUILD)
+	@$(CC) $(CF_REF) -c -o $@ $<
+$(BUILD)/test_dice.o: test_dice.c $(AM26XX)/tifs/wh_am26xx_dice.c | $(BUILD)
+	@$(CC) $(CF_OWN) -I$(WOLFCOSE_DIR)/include -DWOLFCOSE_LEAN -DWOLFCOSE_ENABLE_EXT_SIGN -c -o $@ $<
+$(BUILD) $(BUILD)/wc $(BUILD)/cose:
+	mkdir -p $@
+clean:
+	rm -rf $(BUILD)

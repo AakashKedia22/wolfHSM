@@ -55,6 +55,9 @@
 #include "wh_am26xx_devkey.h"
 #include "wh_am26xx_keyload.h"
 #include "wh_am26xx_keyring.h"
+#ifdef WH_AM26XX_DICE
+#include "wh_am26xx_dice.h"
+#endif
 
 /* Request and response must fill the custom callback buffer exactly */
 WH_UTILS_STATIC_ASSERT(sizeof(whAm26xxSvcReq) == WOLFHSM_CFG_CUSTOMCB_LEN,
@@ -427,6 +430,19 @@ static int32_t _SvcKeyring(whServerContext* server, uint32_t subSvcId,
     }
 }
 
+#ifdef WH_AM26XX_DICE
+static int32_t _SvcDice(whServerContext* server, uint32_t subSvcId,
+                        const uint8_t* in, uint32_t inLen, uint8_t* out,
+                        uint32_t outCap, uint32_t* outLen)
+{
+    if ((server == NULL) || (server->crypto == NULL)) {
+        return WH_AM26XX_SVC_ERR_FAILED;
+    }
+    return wh_Am26xx_DiceHandle(server->crypto->rng, server->devId, subSvcId,
+                                in, inLen, out, outCap, outLen);
+}
+#endif
+
 /* Built-in service table */
 static const whAm26xxSvcEntry whAm26xxSvcBuiltinTable[] = {
     {WH_AM26XX_SVC_VERSION, _SvcVersion},
@@ -435,6 +451,9 @@ static const whAm26xxSvcEntry whAm26xxSvcBuiltinTable[] = {
     {WH_AM26XX_SVC_SWREV, _SvcSwRev},
     {WH_AM26XX_SVC_DEVKEY, _SvcDevKey},
     {WH_AM26XX_SVC_KEYRING, _SvcKeyring},
+#ifdef WH_AM26XX_DICE
+    {WH_AM26XX_SVC_DICE, _SvcDice},
+#endif
 };
 
 /* -------------------------------------------------------------------------

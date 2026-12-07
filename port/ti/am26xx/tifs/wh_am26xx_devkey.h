@@ -36,6 +36,9 @@
  *   WH_AM26XX_DEVKEY_WRAP        wolfHSM keywrap server key, a fixed
  *                                by-value port key (WH_AM26XX_PORTKEY_DEVWRAP)
  *   WH_AM26XX_DEVKEY_SHE_SECRET  SHE SECRET_KEY (reserved, unused)
+ *   WH_AM26XX_DEVKEY_DICE_UDS    DICE unique device secret (wh_am26xx_dice.h).
+ *                                Derived on demand into the caller's buffer,
+ *                                never kept here
  *
  * Changing WH_AM26XX_DEVKEY_VERSION changes every derived key, so everything
  * protected with the old keys becomes unusable.
@@ -51,6 +54,7 @@
 #define WH_AM26XX_DEVKEY_STORE      0x01u
 #define WH_AM26XX_DEVKEY_WRAP       0x02u
 #define WH_AM26XX_DEVKEY_SHE_SECRET 0x03u
+#define WH_AM26XX_DEVKEY_DICE_UDS   0x04u
 
 #define WH_AM26XX_DEVKEY_VERSION     0x01u
 #define WH_AM26XX_DEVKEY_LEN         32u
@@ -67,6 +71,11 @@ int wh_Am26xx_ExtRamLock(void);
 
 /* Derive the device keys and check them. Returns 0 on success. */
 int wh_Am26xx_DevKeyInit(void);
+
+/* Derive the DICE UDS (purpose WH_AM26XX_DEVKEY_DICE_UDS) into out,
+ * WH_AM26XX_DEVKEY_LEN bytes. For the DICE service only: the caller zeroizes
+ * it. Returns 0 on success. */
+int wh_Am26xx_DevKeyDeriveDiceUds(uint8_t* out);
 
 /* The device wrap key, WH_AM26XX_DEVKEY_LEN bytes, or NULL before
  * wh_Am26xx_DevKeyInit() succeeded. Never to be sent to a client. */
