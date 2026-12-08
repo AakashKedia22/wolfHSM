@@ -40,6 +40,7 @@
 #include "wolfhsm/wh_nvm.h"
 #include "wolfhsm/wh_nvm_flash.h"
 #include "wolfhsm/wh_server.h"
+#include "wolfhsm/wh_keyid.h"
 
 #include "port/ti/am26xx/wh_am26xx_svc.h"
 #include "wh_am26xx_hsmrt.h"
@@ -86,10 +87,35 @@ static uint32_t _Get32(const uint8_t* p)
 
 /* ---- NVM change counting ---- */
 
+/* The DICE certificate objects (client NVM ids WH_AM26XX_DICE_NVM_*) are
+ * written by the HSM only. Every add or destroy that reaches the NVM callbacks
+ * from a client request names them in the metadata or id list, so the callbacks
+ * refuse those ids unless the HSM itself is writing (DICE hook around
+ * wh_Am26xx_KeyringNvmInternal(), and the keyring import at boot, whose image
+ * only the HSM can seal). This holds whether or not the object exists. */
+static int g_nvmInternal;
+
+void wh_Am26xx_KeyringNvmInternal(int on)
+{
+    g_nvmInternal = on;
+}
+
+static int _IsCertId(whNvmId id)
+{
+    return (WH_KEYID_TYPE(id) == WH_KEYTYPE_NVM) &&
+           (WH_KEYID_ID(id) >= WH_AM26XX_DICE_NVM_ROOTCERT) &&
+           (WH_KEYID_ID(id) <= WH_AM26XX_DICE_NVM_ALIASCERT);
+}
+
 int wh_Am26xx_KeyringNvmAddObject(void* context, whNvmMetadata* meta,
                                   whNvmSize data_len, const uint8_t* data)
 {
-    int rc = wh_NvmFlash_AddObject(context, meta, data_len, data);
+    int rc;
+
+    if ((meta != NULL) && _IsCertId(meta->id) && (g_nvmInternal == 0)) {
+        return WH_ERROR_ACCESS;
+    }
+    rc = wh_NvmFlash_AddObject(context, meta, data_len, data);
     if (rc == WH_ERROR_OK) {
         g_generation++;
     }
@@ -99,7 +125,17 @@ int wh_Am26xx_KeyringNvmAddObject(void* context, whNvmMetadata* meta,
 int wh_Am26xx_KeyringNvmDestroyObjects(void* context, whNvmId list_count,
                                        const whNvmId* id_list)
 {
-    int rc = wh_NvmFlash_DestroyObjects(context, list_count, id_list);
+    int       rc;
+    whNvmId   i;
+
+    if (g_nvmInternal == 0) {
+        for (i = 0; (id_list != NULL) && (i < list_count); i++) {
+            if (_IsCertId(id_list[i])) {
+                return WH_ERROR_ACCESS;
+            }
+        }
+    }
+    rc = wh_NvmFlash_DestroyObjects(context, list_count, id_list);
     if (rc == WH_ERROR_OK) {
         g_generation++;
     }
@@ -256,7 +292,9 @@ int wh_Am26xx_KeyringImport(whNvmContext* nvm, const uint8_t* image,
     rc = _Gcm(0, g_plain, &image[KR_HDR_SZ], ctLen, &g_image[20],
               &g_image[KR_AAD_SZ], g_image);
 
-    /* The image is authentic: add its objects (the NVM is empty at boot) */
+    /* The image is authentic (only the HSM seals it): add its objects (the NVM
+     * is empty at boot), including the certificate objects */
+    g_nvmInternal = 1;
     while ((rc == WH_ERROR_OK) && (pos < ctLen)) {
         if ((ctLen - pos) < KR_META_SZ) {
             rc = WH_ERROR_BADARGS;
@@ -275,6 +313,7 @@ int wh_Am26xx_KeyringImport(whNvmContext* nvm, const uint8_t* image,
             n++;
         }
     }
+    g_nvmInternal = 0;
     if ((rc == WH_ERROR_OK) && (n != objects)) {
         rc = WH_ERROR_BADARGS;
     }

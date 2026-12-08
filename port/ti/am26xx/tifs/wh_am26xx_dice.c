@@ -958,6 +958,26 @@ static int _RootSame(const uint8_t* c, uint32_t len)
     return 1;
 }
 
+/* The stored root cert counts as present only if it is a valid self-signed
+ * cert (parses, issuer == subject, signature verifies under its own key). Any
+ * other object at the root id is treated as absent and gets overwritten. Uses
+ * the third staging slot. */
+static int _RootValid(int devId)
+{
+    certInfo c;
+    uint32_t l = 0;
+    uint8_t* b = g_plat.stage + 2u * CERT_MAX;
+
+    if ((g_plat.nvmLen(WH_AM26XX_DICE_NVM_ROOTCERT, &l) != 0) || (l == 0) ||
+        (l > CERT_MAX) ||
+        (g_plat.nvmRead(WH_AM26XX_DICE_NVM_ROOTCERT, 0, b, l) != 0) ||
+        (_CertParse(b, l, &c) != 0) || (c.issuerLen != c.subjectLen) ||
+        (memcmp(c.issuer, c.subject, c.subjectLen) != 0)) {
+        return 0;
+    }
+    return _CertSigOk(&c, c.pub, devId);
+}
+
 /* PROVISION: stage the chunk, and when both certs are complete check and
  * store them. Returns a WH_AM26XX_SVC_ERR_* value. */
 static int32_t _Provision(int devId, const uint8_t* in, uint32_t inLen)
@@ -987,9 +1007,8 @@ static int32_t _Provision(int devId, const uint8_t* in, uint32_t inLen)
      * not hold this HSM's DeviceID key (HSM firmware update, STATUS
      * devCertMatch 0): then a new DeviceID cert under the same stored root is
      * accepted (re-certification, DICE-P4-SPEC.md 4.4). */
-    rootStored = _NvmHas(WH_AM26XX_DICE_NVM_ROOTCERT);
-    if ((rootStored || _NvmHas(WH_AM26XX_DICE_NVM_DEVCERT)) &&
-        (g_devMatch != 0)) {
+    if ((_NvmHas(WH_AM26XX_DICE_NVM_ROOTCERT) ||
+         _NvmHas(WH_AM26XX_DICE_NVM_DEVCERT)) && (g_devMatch != 0)) {
         return WH_AM26XX_SVC_ERR_EXISTS;
     }
     if (a.offset == 0) {
@@ -1011,6 +1030,7 @@ static int32_t _Provision(int devId, const uint8_t* in, uint32_t inLen)
     s0 = g_plat.stage;
     s1 = g_plat.stage + CERT_MAX;
     memset(g_provGot, 0, sizeof(g_provGot));
+    rootStored = _RootValid(devId);
     if ((_CertParse(s0, g_provTotal[0], &root) != 0) ||
         (_CertParse(s1, g_provTotal[1], &dev) != 0)) {
         r = WH_AM26XX_SVC_ERR_CERT_PARSE;

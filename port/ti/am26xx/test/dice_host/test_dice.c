@@ -68,7 +68,7 @@ static WC_RNG rng;
 #define NVMAX 1024u
 static struct { uint8_t d[NVMAX]; uint32_t len; int has; } g_nv[3];
 static int      g_nvWrites, g_nvHooks = 1, g_nvWriteFail;
-static uint8_t  g_stage[2 * WH_AM26XX_DICE_CERT_MAX];
+static uint8_t  g_stage[3 * WH_AM26XX_DICE_CERT_MAX];
 static int      nv_idx(uint32_t id) { return (id >= 0xD0 && id <= 0xD2) ? (int)(id - 0xD0) : -1; }
 static int      nv_len(uint32_t id, uint32_t* l)
 {
@@ -807,6 +807,27 @@ int main(void)
                     CHECK(!g_nv[0].has && !g_nv[1].has);
                     CHECK(call(WH_AM26XX_SVC_DICE_STATUS, NULL, 0, &s4, sizeof(s4), &olen) == 0
                           && (s4.certsStored & 3) == 0 && s4.devCertMatch == 0);
+                    /* an object squatting the root id (junk, or a cert that is
+                     * not self-signed) does not block provisioning: the HSM
+                     * treats it as absent and overwrites it */
+                    memset(g_nv[0].d, 0x55, 40);
+                    g_nv[0].len = 40; g_nv[0].has = 1;
+                    PROV(root, rl, dev, dl, 0);
+                    CHECK(g_nv[0].len == (uint32_t)rl && memcmp(g_nv[0].d, root, rl) == 0);
+                    CHECK(g_nv[1].len == (uint32_t)dl && memcmp(g_nv[1].d, dev, dl) == 0);
+                    nv_reset();
+                    CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
+                    memcpy(g_nv[0].d, dev, dl);          /* parses, not self-signed */
+                    g_nv[0].len = (uint32_t)dl; g_nv[0].has = 1;
+                    PROV(root, rl, dev, dl, 0);
+                    CHECK(g_nv[0].len == (uint32_t)rl && memcmp(g_nv[0].d, root, rl) == 0);
+                    nv_reset();
+                    CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
+                    memcpy(g_nv[0].d, root2, r2l);       /* valid self-signed root: real */
+                    g_nv[0].len = (uint32_t)r2l; g_nv[0].has = 1;
+                    PROV(root, rl, dev, dl, WH_AM26XX_SVC_ERR_EXISTS);
+                    nv_reset();
+                    CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
                     {   /* chunk protocol errors */
                         whAm26xxSvcDiceProvision pv;
 

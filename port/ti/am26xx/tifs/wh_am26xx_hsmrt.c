@@ -292,7 +292,7 @@ static uint64_t _DiceHsmVersion(void)
  * NONMODIFIABLE | NONDESTROYABLE make the checked client paths (AddObject,
  * Destroy) refuse them; the HSM itself writes them with the unchecked add. The
  * add goes through the counting NVM callback: the keyring is dirty. */
-static uint8_t g_diceStage[2u * WH_AM26XX_DICE_CERT_MAX] WH_AM26XX_EXT_RAM;
+static uint8_t g_diceStage[3u * WH_AM26XX_DICE_CERT_MAX] WH_AM26XX_EXT_RAM;
 
 static whNvmId _DiceNvmId(uint32_t id)
 {
@@ -331,10 +331,12 @@ static int _DiceNvmWrite(uint32_t id, const uint8_t* data, uint32_t len)
     meta.len    = (whNvmSize)len;
     memcpy(meta.label, label[id - WH_AM26XX_DICE_NVM_ROOTCERT],
            strlen(label[id - WH_AM26XX_DICE_NVM_ROOTCERT]));
-    return (wh_Nvm_AddObjectWithReclaim(g_nvm, &meta, (whNvmSize)len, data) ==
-            WH_ERROR_OK)
-               ? 0
-               : -1;
+    int rc;
+
+    wh_Am26xx_KeyringNvmInternal(1);
+    rc = wh_Nvm_AddObjectWithReclaim(g_nvm, &meta, (whNvmSize)len, data);
+    wh_Am26xx_KeyringNvmInternal(0);
+    return (rc == WH_ERROR_OK) ? 0 : -1;
 }
 
 /* The chain starts empty at every HSM boot, layer 0 is measured by DICE_L0 */
