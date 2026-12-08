@@ -775,6 +775,36 @@ HSM footprint of P4 (HW crypto, SHE test image): +4176 bytes of code and
 read-only data (free 8560 -> 4384), +128 bytes `.bss` (free 1592), +1.5 KB
 extension RAM.
 
+### SPDM measurement attestation (P5)
+
+The HSM is an SPDM 1.2 responder (DSP0274 message formats, ECDSA P-256 /
+SHA-256, DMTF measurements, no libspdm). Design and deviations are in the
+wolfBoot AM263Px `DICE-P5-SPEC.md`. The app only forwards raw bytes.
+
+- Sub-service `SPDM` 10 (SEALED only): `{offset, reqLen, req[]}` in, `{u32 total,
+  response chunk}` out; `reqLen == 0` fetches the next chunk of the response of
+  the last request. Requests over 128 bytes get an SPDM ERROR (RequestTooLarge).
+- Messages: GET_VERSION/VERSION (1.2 only), GET_CAPABILITIES (CHAL_CAP, MEAS_CAP
+  10b, no CERT_CAP: the chain comes through the P4 path), NEGOTIATE_ALGORITHMS
+  (P-256, SHA-256, DMTF), CHALLENGE (slot 0, CertChainHash over root || DeviceID
+  || alias in SPDM chain format, summary hash of blocks 1-3 or 1-4),
+  GET_MEASUREMENTS (count, all, one index, signed or not). Everything else, or
+  out of order, gives an ERROR with the DSP0274 code.
+- Blocks: 1 H_HSM, 2 H_L0, 3 app hash (mutable firmware digests), 4 SBL
+  software revision (8 byte raw secure version number, type 0x87), all from the
+  HSM's own records.
+- Transcripts A (VCA) and L (GET_MEASUREMENTS pairs) are running SHA-256 states
+  in `.bss`; M1 is A || CHALLENGE || CHALLENGE_AUTH. The alias key signs only
+  `SHA-256(combined_spdm_prefix || SHA-256(transcript))` (`_SSign`) or the
+  token's COSE Sig_structure hash (`_BuildToken`); both go through `_IakSign`.
+- Host: `tools/spdm_attest.py` (identity through the P4 chain check, VCA,
+  CHALLENGE, GET_MEASUREMENTS, all cross-checks, `--replay`, `--tamper-*`);
+  `test/dice_host` has the byte-exact and ERROR path checks and `spdm_ref.py`,
+  an independent Python recomputation of transcripts, prefix and signatures.
+- App (wolfBoot `test-app/ti_am263px_dice`): after `DICE:RESULT` it prints
+  `SPDM:READY` and answers `SPDM> <hex>` lines with `SPDM< <hex>` (or
+  `SPDM! <reason>`).
+
 ## Running and tests
 
 ### Boot

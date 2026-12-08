@@ -222,6 +222,7 @@ typedef struct {
 #define WH_AM26XX_SVC_DICE_DEVID_PUBKEY 0x0007u /* out 65 bytes: DeviceID public key (after L0) */
 #define WH_AM26XX_SVC_DICE_CERT_ALIAS   0x0008u /* args whAm26xxSvcDiceRead, out alias cert bytes (SEALED) */
 #define WH_AM26XX_SVC_DICE_PROVISION    0x0009u /* args whAm26xxSvcDiceProvision (SEALED, write-once) */
+#define WH_AM26XX_SVC_DICE_SPDM         0x000Au /* args whAm26xxSvcDiceSpdm (SEALED): one SPDM 1.2 request in, response chunk out */
 
 /* NVM ids (client view, 8 bit) of the three certificate objects. The HSM keeps
  * them NONMODIFIABLE | NONDESTROYABLE: clients can read them, not change them. */
@@ -301,6 +302,21 @@ typedef struct {
     uint32_t len;    /* bytes in data */
     uint8_t  data[WH_AM26XX_DICE_PROV_CHUNK];
 } whAm26xxSvcDiceProvision;
+
+/* SPDM (P5, DICE-P5-SPEC.md): the HSM is the SPDM 1.2 responder. The caller
+ * forwards raw request bytes and returns the response bytes unchanged.
+ * reqLen > 0: process the request (offset must be 0). reqLen == 0: return the
+ * next chunk of the response built by the last request, from offset. The reply
+ * is {u32 total length of the response, then up to DATA_MAX - 4 bytes from
+ * offset}. Requests over WH_AM26XX_SPDM_REQ_MAX bytes get an SPDM ERROR
+ * (RequestTooLarge). */
+#define WH_AM26XX_SPDM_REQ_MAX 128u
+#define WH_AM26XX_SPDM_RSP_MAX 256u
+typedef struct {
+    uint32_t offset;
+    uint32_t reqLen;
+    uint8_t  req[WH_AM26XX_SVC_DATA_MAX - 8u];
+} whAm26xxSvcDiceSpdm;
 
 /* whAm26xxSvcDevKeyStatus.flags */
 #define WH_AM26XX_DEVKEY_FLAG_KEYS     0x01u /* keys derived, self-test passed */
@@ -426,6 +442,12 @@ int wh_Am26xx_DiceGetAliasCert(whClientContext* c, uint8_t* buf, uint32_t cap,
 int wh_Am26xx_DiceProvision(whClientContext* c, const uint8_t* root,
                             uint32_t rootLen, const uint8_t* dev,
                             uint32_t devLen, int32_t* out_errCode);
+/* One SPDM request to the HSM (SPDM sub-service): the SPDM response (also an
+ * SPDM ERROR) is read in chunks into rsp (cap bytes). *out_errCode is the
+ * service verdict (not the SPDM error code). */
+int wh_Am26xx_DiceSpdm(whClientContext* c, const uint8_t* req, uint32_t reqLen,
+                       uint8_t* rsp, uint32_t cap, uint32_t* rspLen,
+                       int32_t* out_errCode);
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */
 
 #endif /* !PORT_TI_AM26XX_WH_AM26XX_SVC_H_ */

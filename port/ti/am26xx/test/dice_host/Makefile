@@ -44,7 +44,8 @@ run: $(BUILD)/test_dice
 	  $(PYTHON) $(TOOLS)/dice_pki.py verify --root $(OUT)/root.der \
 	    --devid $(OUT)/devid.der --alias $(OUT)/alias_cert.der \
 	    --token $(OUT)/p4_token.hex --nonce $(OUT)/p4_nonce.hex \
-	    --accepted $(OUT)/accepted.json; \
+	    --accepted $(OUT)/accepted.json && \
+	  $(PYTHON) $(HERE)/spdm_ref.py $(OUT); \
 	else echo "python cryptography/cbor2 missing: PROVISION and chain checks skipped"; fi
 
 $(BUILD)/test_dice: $(OBJS)
@@ -56,7 +57,7 @@ $(BUILD)/cose/%.o: %.c | $(BUILD)/cose
 	@$(CC) $(CF_COSE) -c -o $@ $<
 $(BUILD)/ref_dice.o: ref_dice.c | $(BUILD)
 	@$(CC) $(CF_REF) -c -o $@ $<
-$(BUILD)/test_dice.o: test_dice.c $(AM26XX)/tifs/wh_am26xx_dice.c | $(BUILD)
+$(BUILD)/test_dice.o: test_dice.c test_spdm.inc $(AM26XX)/tifs/wh_am26xx_dice.c $(AM26XX)/tifs/wh_am26xx_dice.h $(AM26XX)/wh_am26xx_svc.h | $(BUILD)
 	@$(CC) $(CF_OWN) -I$(WOLFCOSE_DIR)/include -DWOLFCOSE_LEAN -DWOLFCOSE_ENABLE_EXT_SIGN -c -o $@ $<
 $(BUILD) $(BUILD)/wc $(BUILD)/cose:
 	mkdir -p $@

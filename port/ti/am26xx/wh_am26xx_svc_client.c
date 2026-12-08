@@ -563,4 +563,53 @@ int wh_Am26xx_DiceProvision(whClientContext* c, const uint8_t* root,
     return ret;
 }
 
+int wh_Am26xx_DiceSpdm(whClientContext* c, const uint8_t* req, uint32_t reqLen,
+                       uint8_t* rsp, uint32_t cap, uint32_t* rspLen,
+                       int32_t* out_errCode)
+{
+    whAm26xxSvcDiceSpdm a;
+    uint8_t             o[WH_AM26XX_SVC_DATA_MAX];
+    uint32_t            ol = 0, total = 0, got = 0;
+    int                 ret;
+
+    if ((req == NULL) || (rsp == NULL) || (rspLen == NULL) ||
+        (out_errCode == NULL) || (reqLen == 0) ||
+        (reqLen > sizeof(a.req))) {
+        return WH_ERROR_BADARGS;
+    }
+    *rspLen = 0;
+    memset(&a, 0, sizeof(a));
+    a.reqLen = reqLen;
+    memcpy(a.req, req, reqLen);
+    for (;;) {
+        ret = wh_Am26xx_SvcRequest(c, WH_AM26XX_SVC_DICE,
+                                   WH_AM26XX_SVC_DICE_SPDM, &a,
+                                   8u + a.reqLen, o, sizeof(o), &ol,
+                                   out_errCode);
+        if ((ret != WH_ERROR_OK) || (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
+            return ret;
+        }
+        if (ol < 4u) {
+            return WH_ERROR_ABORTED;
+        }
+        total = (uint32_t)o[0] | ((uint32_t)o[1] << 8) |
+                ((uint32_t)o[2] << 16) | ((uint32_t)o[3] << 24);
+        if ((total == 0) || (total > cap) || (ol - 4u > total - got)) {
+            return WH_ERROR_BUFFER_SIZE;
+        }
+        memcpy(rsp + got, o + 4, ol - 4u);
+        got += ol - 4u;
+        if (got >= total) {
+            break;
+        }
+        if (ol == 4u) {
+            return WH_ERROR_ABORTED; /* no progress */
+        }
+        a.offset = got; /* the rest of the same response */
+        a.reqLen = 0;
+    }
+    *rspLen = total;
+    return WH_ERROR_OK;
+}
+
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */

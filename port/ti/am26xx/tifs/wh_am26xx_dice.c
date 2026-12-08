@@ -90,6 +90,10 @@ static uint64_t         g_hsmVer;
 static uint8_t          g_didPub[DICE_PUB_LEN]; /* DeviceID public key */
 static uint32_t         g_devMatch;  /* stored DeviceID cert has g_didPub */
 static uint32_t         g_provGot[2], g_provTotal[2]; /* PROVISION staging */
+static wc_Sha256        g_sA, g_sL; /* SPDM transcripts: A (VCA), L (measurements) */
+static uint32_t         g_sRspLen;  /* SPDM response held in the staging RAM */
+static uint16_t         g_sDts;     /* requester DataTransferSize (clamped) */
+static uint8_t          g_sState;   /* SPDM: 0 none, 1 VERSION, 2 CAPS, 3 negotiated */
 static whAm26xxDicePlat g_plat;
 
 /* ------------------------------------------------------------------------ */
@@ -383,6 +387,31 @@ static int _SigToRaw(const uint8_t* der, uint32_t derLen, uint8_t* raw)
     return 0;
 }
 
+/* ECDSA P-256 signature of a 32 byte hash with the IAK, raw r||s. The only
+ * users are the token (hash of the COSE Sig_structure) and SPDM (hash with the
+ * SPDM signing prefix), so the IAK never signs caller chosen data. */
+static int _IakSign(WC_RNG* rng, int devId, const uint8_t* hash, uint8_t* sig)
+{
+    uint8_t derb[80];
+    word32  derLen = sizeof(derb);
+    ecc_key key;
+    int     ret = wc_ecc_init_ex(&key, NULL, devId);
+    int     keyInit = (ret == 0);
+
+    if (ret == 0) {
+        ret = wc_ecc_import_private_key_ex(g_iak, DICE_KEY_LEN, NULL, 0, &key,
+                                           ECC_SECP256R1);
+    }
+    if (ret == 0) {
+        ret = wc_ecc_sign_hash(hash, DICE_HASH_LEN, derb, &derLen, rng, &key);
+    }
+    if (keyInit) {
+        wc_ecc_free(&key);
+        _Zero(&key, sizeof(key));
+    }
+    return ((ret == 0) && (_SigToRaw(derb, derLen, sig) == 0)) ? 0 : -1;
+}
+
 static int _BuildToken(WC_RNG* rng, int devId, const uint8_t* chal,
                        uint32_t chalLen)
 {
@@ -390,15 +419,11 @@ static int _BuildToken(WC_RNG* rng, int devId, const uint8_t* chal,
     uint8_t   payload[DICE_PAYLOAD_MAX];
     uint8_t   tbs[DICE_TBS_MAX];
     uint8_t   hash[DICE_HASH_LEN];
-    uint8_t   der[80];
     uint8_t   sig[64];
-    word32    derLen = sizeof(der);
     uint32_t  payLen = 0;
     cbor      c;
     wc_Sha256 sha;
-    ecc_key   key;
     int       ret;
-    int       keyInit = 0;
 
     ret = _EncPayload(payload, sizeof(payload), chal, chalLen, &payLen);
     if (ret != 0) {
@@ -431,20 +456,7 @@ static int _BuildToken(WC_RNG* rng, int devId, const uint8_t* chal,
         return -1;
     }
 
-    ret = wc_ecc_init_ex(&key, NULL, devId);
-    if (ret == 0) {
-        keyInit = 1;
-        ret = wc_ecc_import_private_key_ex(g_iak, DICE_KEY_LEN, NULL, 0, &key,
-                                           ECC_SECP256R1);
-    }
-    if (ret == 0) {
-        ret = wc_ecc_sign_hash(hash, DICE_HASH_LEN, der, &derLen, rng, &key);
-    }
-    if (keyInit) {
-        wc_ecc_free(&key);
-        _Zero(&key, sizeof(key));
-    }
-    if ((ret != 0) || (_SigToRaw(der, derLen, sig) != 0)) {
+    if (_IakSign(rng, devId, hash, sig) != 0) {
         return -1;
     }
 
@@ -968,6 +980,7 @@ static int _RootValid(int devId)
     uint32_t l = 0;
     uint8_t* b = g_plat.stage + 2u * CERT_MAX;
 
+    g_sRspLen = 0; /* slot 2 also holds the last SPDM response */
     if ((g_plat.nvmLen(WH_AM26XX_DICE_NVM_ROOTCERT, &l) != 0) || (l == 0) ||
         (l > CERT_MAX) ||
         (g_plat.nvmRead(WH_AM26XX_DICE_NVM_ROOTCERT, 0, b, l) != 0) ||
@@ -1064,6 +1077,417 @@ static int32_t _Provision(int devId, const uint8_t* in, uint32_t inLen)
     return (int32_t)r;
 }
 
+/* ---- SPDM 1.2 responder (P5, DICE-P5-SPEC.md) ----
+ * DSP0274 1.2 message formats, ECDSA P-256 / SHA-256, DMTF measurements. The
+ * HSM parses every request, builds every response and keeps the transcript
+ * hashes: A (version, capabilities, algorithms messages), L (the
+ * GET_MEASUREMENTS pairs since the last reset of L). The alias key signs only
+ * SHA-256(combined_spdm_prefix || SHA-256(transcript)), never caller data. */
+#define SP_ERR_INVALID    0x01u
+#define SP_ERR_UNEXPECTED 0x04u
+#define SP_ERR_UNSPEC     0x05u
+#define SP_ERR_UNSUPPORTED 0x07u
+#define SP_ERR_RSP_LARGE  0x0Du
+#define SP_ERR_REQ_LARGE  0x0Eu
+#define SP_ERR_VERSION    0x41u
+#define SP_RSP_MAX        WH_AM26XX_SPDM_RSP_MAX
+#define SP_RSP_BUF() (g_plat.stage + 2u * CERT_MAX)
+
+static void _SLe(uint8_t* p, uint32_t v, uint32_t n)
+{
+    while (n-- > 0) {
+        *p++ = (uint8_t)v;
+        v >>= 8;
+    }
+}
+
+static void _SLReset(void)
+{
+    if (g_sState == 3u) {
+        (void)wc_Sha256Copy(&g_sA, &g_sL);
+    }
+}
+
+/* ERROR response, 4 bytes */
+static uint32_t _SErr(uint8_t* r, uint8_t ver, uint8_t code, uint8_t data)
+{
+    r[0] = ver;
+    r[1] = 0x7Fu;
+    r[2] = code;
+    r[3] = data;
+    return 4u;
+}
+
+/* DMTF measurement block of index 1..4 (4 byte descriptor, 3 byte DMTF header,
+ * value). 1 H_HSM, 2 H_L0, 3 app hash (digests, mutable firmware), 4 SBL
+ * software revision (raw 8 byte unsigned, secure version number). */
+static uint32_t _SBlk(uint32_t idx, uint8_t* o)
+{
+    uint32_t vl = (idx == 4u) ? 8u : DICE_HASH_LEN;
+
+    _SLe(o, idx | 0x100u, 2);        /* index, spec = DMTF */
+    _SLe(o + 2, 3u + vl, 2);         /* MeasurementSize */
+    o[4] = (idx == 4u) ? 0x87u : 0x01u;
+    _SLe(o + 5, vl, 2);
+    if (idx == 4u) {
+        _SLe(o + 7, g_rec[0].version, 8);
+    }
+    else {
+        memcpy(o + 7, (idx == 1u) ? g_hhsm : g_rec[idx - 2u].hash, vl);
+    }
+    return 7u + vl;
+}
+
+/* Blocks first..last into o, returns the length */
+static uint32_t _SBlks(uint32_t first, uint32_t last, uint8_t* o)
+{
+    uint32_t n = 0;
+
+    for (; first <= last; first++) {
+        n += _SBlk(first, o + n);
+    }
+    return n;
+}
+
+/* SHA-256 of the stored cert objects 0xD0.. streamed into s */
+static int _SHashNvm(wc_Sha256* s, uint32_t id, uint32_t len)
+{
+    uint8_t  b[64];
+    uint32_t i, n;
+
+    for (i = 0; i < len; i += n) {
+        n = len - i;
+        if (n > sizeof(b)) {
+            n = sizeof(b);
+        }
+        if ((g_plat.nvmRead(id, i, b, n) != 0) ||
+            (wc_Sha256Update(s, b, n) != 0)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* CertChainHash: SHA-256 over the SPDM certificate chain of slot 0:
+ * Length(2) Reserved(2) SHA-256(root DER) root DER, DeviceID DER, alias DER */
+static int _SChainHash(uint8_t* out)
+{
+    wc_Sha256 s;
+    uint32_t  l[3], tot = 4u + DICE_HASH_LEN, i;
+    uint8_t   hdr[4], rh[DICE_HASH_LEN];
+    int       ret = 0;
+
+    if ((g_plat.nvmLen == NULL) || (g_plat.nvmRead == NULL)) {
+        return -1;
+    }
+    for (i = 0; i < 3u; i++) {
+        if ((g_plat.nvmLen(WH_AM26XX_DICE_NVM_ROOTCERT + i, &l[i]) != 0) ||
+            (l[i] == 0)) {
+            return -1;
+        }
+        tot += l[i];
+    }
+    if (tot > 0xFFFFu) {
+        return -1;
+    }
+    ret = wc_InitSha256(&s);
+    if (ret == 0) {
+        ret = _SHashNvm(&s, WH_AM26XX_DICE_NVM_ROOTCERT, l[0]);
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Final(&s, rh);
+    }
+    _SLe(hdr, tot, 4);
+    if (ret == 0) {
+        ret = wc_InitSha256(&s);
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Update(&s, hdr, 4);
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Update(&s, rh, DICE_HASH_LEN);
+    }
+    for (i = 0; (ret == 0) && (i < 3u); i++) {
+        ret = _SHashNvm(&s, WH_AM26XX_DICE_NVM_ROOTCERT + i, l[i]);
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Final(&s, out);
+    }
+    wc_Sha256Free(&s);
+    return (ret == 0) ? 0 : -1;
+}
+
+/* Sign the transcript hash held in t (consumed) as the responder:
+ * ECDSA(SHA-256(combined_spdm_prefix(100) || SHA-256(transcript))), r||s.
+ * meas: "responder-measurements signing", else "responder-challenge_auth
+ * signing"; the context sits at the end of the 100 bytes, zeros before it. */
+static int _SSign(WC_RNG* rng, int devId, wc_Sha256* t, int meas, uint8_t* sig)
+{
+    static const char c0[] = "responder-challenge_auth signing";
+    static const char c1[] = "responder-measurements signing";
+    uint8_t   pre[100];
+    uint8_t   h[DICE_HASH_LEN];
+    uint32_t  i, cl = meas ? (uint32_t)sizeof(c1) - 1u : (uint32_t)sizeof(c0) - 1u;
+    wc_Sha256 s;
+    int       ret = wc_Sha256Final(t, h);
+
+    memset(pre, 0, sizeof(pre));
+    for (i = 0; i < 4u; i++) {
+        memcpy(pre + 16u * i, "dmtf-spdm-v1.2.*", 16);
+    }
+    memcpy(pre + 100u - cl, meas ? c1 : c0, cl);
+    if (ret == 0) {
+        ret = wc_InitSha256(&s);
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Update(&s, pre, sizeof(pre));
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Update(&s, h, DICE_HASH_LEN);
+    }
+    if (ret == 0) {
+        ret = wc_Sha256Final(&s, h);
+    }
+    wc_Sha256Free(&s);
+    return ((ret == 0) && (_IakSign(rng, devId, h, sig) == 0)) ? 0 : -1;
+}
+
+/* Process one request q (ql bytes) into r. Returns the response length. */
+static uint32_t _Spdm(WC_RNG* rng, int devId, const uint8_t* q, uint32_t ql,
+                      uint8_t* r)
+{
+    uint8_t   code = (ql >= 2u) ? q[1] : 0u;
+    uint8_t   ver  = (g_sState >= 2u) ? 0x12u : 0x10u;
+    uint8_t   blk[132];
+    wc_Sha256 t;
+    uint32_t  n = 0, p, bl = 0, i;
+    uint8_t   sigReq, op, ty, nb;
+    int       ret;
+
+    if (ql < 4u) {
+        return _SErr(r, ver, SP_ERR_INVALID, 0);
+    }
+    if ((code != 0x84u) && (code != 0xE1u) && (code != 0xE3u) &&
+        (code != 0x83u) && (code != 0xE0u)) {
+        _SLReset();
+        return _SErr(r, ver, SP_ERR_UNSUPPORTED, code);
+    }
+    if (code != 0xE0u) {
+        _SLReset(); /* anything but GET_MEASUREMENTS restarts L */
+    }
+    if (code == 0x84u) { /* GET_VERSION: new connection */
+        if (ql != 4u) {
+            return _SErr(r, 0x10u, SP_ERR_INVALID, 0);
+        }
+        if (q[0] != 0x10u) {
+            return _SErr(r, 0x10u, SP_ERR_VERSION, 0);
+        }
+        g_sState = 0;
+        if (wc_InitSha256(&g_sA) != 0) {
+            return _SErr(r, 0x10u, SP_ERR_UNSPEC, 0);
+        }
+        memset(r, 0, 8);
+        r[0] = 0x10u;
+        r[1] = 0x04u;
+        r[5] = 1u;  /* one version entry: 1.2.0.0 */
+        r[7] = 0x12u;
+        n = 8u;
+        if ((wc_Sha256Update(&g_sA, q, ql) != 0) ||
+            (wc_Sha256Update(&g_sA, r, n) != 0)) {
+            return _SErr(r, 0x10u, SP_ERR_UNSPEC, 0);
+        }
+        g_sState = 1u;
+        return n;
+    }
+    if (g_sState == 0u) {
+        return _SErr(r, ver, SP_ERR_UNEXPECTED, 0);
+    }
+    if (q[0] != 0x12u) {
+        if (code == 0xE0u) {
+            _SLReset();
+        }
+        return _SErr(r, ver, SP_ERR_VERSION, 0);
+    }
+
+    if (code == 0xE1u) { /* GET_CAPABILITIES */
+        uint32_t dts = (uint32_t)q[12] | ((uint32_t)q[13] << 8) |
+                       ((uint32_t)q[14] << 16) | ((uint32_t)q[15] << 24);
+        uint32_t mx  = (uint32_t)q[16] | ((uint32_t)q[17] << 8) |
+                       ((uint32_t)q[18] << 16) | ((uint32_t)q[19] << 24);
+
+        if (g_sState != 1u) {
+            return _SErr(r, ver, SP_ERR_UNEXPECTED, 0);
+        }
+        if ((ql != 20u) || (dts < 42u) || (mx < dts)) {
+            return _SErr(r, ver, SP_ERR_INVALID, 0);
+        }
+        memset(r, 0, 20);
+        r[0] = 0x12u;
+        r[1] = 0x61u;
+        r[5] = 20u;                      /* CTExponent: 2^20 us */
+        _SLe(r + 8, 0x14u, 4);           /* CHAL_CAP, MEAS_CAP = 10b */
+        _SLe(r + 12, WH_AM26XX_SPDM_REQ_MAX, 4);
+        _SLe(r + 16, WH_AM26XX_SPDM_REQ_MAX, 4);
+        if ((wc_Sha256Update(&g_sA, q, ql) != 0) ||
+            (wc_Sha256Update(&g_sA, r, 20) != 0)) {
+            g_sState = 0;
+            return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+        }
+        g_sDts   = (dts > 0xFFFFu) ? 0xFFFFu : (uint16_t)dts;
+        g_sState = 2u;
+        return 20u;
+    }
+
+    if (code == 0xE3u) { /* NEGOTIATE_ALGORITHMS */
+        if (g_sState != 2u) {
+            return _SErr(r, ver, SP_ERR_UNEXPECTED, 0);
+        }
+        p = 32u;
+        if ((ql >= 32u) && (ql <= WH_AM26XX_SPDM_REQ_MAX) &&
+            (((uint32_t)q[4] | ((uint32_t)q[5] << 8)) == ql) && (q[2] <= 4u) &&
+            (q[28] == 0) && (q[29] == 0)) {
+            for (i = 0; (i < q[2]) && (p + 2u <= ql); i++) {
+                p += 2u + (uint32_t)(q[p + 1u] >> 4) +
+                     4u * (uint32_t)(q[p + 1u] & 15u);
+            }
+            if (i != q[2]) {
+                p = 0;
+            }
+        }
+        else {
+            p = 0;
+        }
+        if ((p != ql) || ((q[6] & 1u) == 0) || ((q[8] & 0x10u) == 0) ||
+            ((q[12] & 1u) == 0)) {
+            return _SErr(r, ver, SP_ERR_INVALID, 0);
+        }
+        memset(r, 0, 36);
+        r[0] = 0x12u;
+        r[1] = 0x63u;
+        r[4] = 36u;
+        r[6] = 1u;                /* MeasurementSpecificationSel: DMTF */
+        r[8] = 0x02u;             /* MeasurementHashAlgo: SHA-256 */
+        r[12] = 0x10u;            /* BaseAsymSel: ECDSA P-256 */
+        r[16] = 0x01u;            /* BaseHashSel: SHA-256 */
+        if ((wc_Sha256Update(&g_sA, q, ql) != 0) ||
+            (wc_Sha256Update(&g_sA, r, 36) != 0) ||
+            (wc_Sha256Copy(&g_sA, &g_sL) != 0)) {
+            g_sState = 0;
+            return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+        }
+        g_sState = 3u;
+        return 36u;
+    }
+
+    if (g_sState != 3u) {
+        return _SErr(r, ver, SP_ERR_UNEXPECTED, 0);
+    }
+
+    if (code == 0x83u) { /* CHALLENGE */
+        ty = q[3];
+        if ((ql != 36u) || (q[2] != 0) ||
+            ((ty != 0) && (ty != 1u) && (ty != 0xFFu))) {
+            return _SErr(r, ver, SP_ERR_INVALID, 0);
+        }
+        if ((ty != 0) && (g_layers < 2u)) {
+            return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+        }
+        p = (ty != 0) ? 166u : 134u;
+        if (p > g_sDts) {
+            return _SErr(r, ver, SP_ERR_RSP_LARGE, 0);
+        }
+        memset(r, 0, 4);
+        r[0] = 0x12u;
+        r[1] = 0x03u;
+        r[3] = 0x01u; /* slot 0 populated */
+        ret = _SChainHash(r + 4);
+        if (ret == 0) {
+            ret = wc_RNG_GenerateBlock(rng, r + 36, 32);
+        }
+        n = 68u;
+        if ((ret == 0) && (ty != 0)) {
+            bl = _SBlks(1u, (ty == 1u) ? 3u : 4u, blk);
+            ret = _Sha(blk, bl, r + n);
+            n += DICE_HASH_LEN;
+        }
+        r[n++] = 0;
+        r[n++] = 0; /* OpaqueDataLength */
+        if (ret == 0) { /* M1 = A || CHALLENGE || CHALLENGE_AUTH without sig */
+            ret = wc_Sha256Copy(&g_sA, &t);
+        }
+        if (ret == 0) {
+            ret = wc_Sha256Update(&t, q, ql);
+        }
+        if (ret == 0) {
+            ret = wc_Sha256Update(&t, r, n);
+        }
+        if ((ret != 0) || (_SSign(rng, devId, &t, 0, r + n) != 0)) {
+            return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+        }
+        return n + 64u;
+    }
+
+    /* GET_MEASUREMENTS */
+    sigReq = q[2];
+    op     = q[3];
+    if (((sigReq & 0xFCu) != 0) || (ql != (((sigReq & 1u) != 0) ? 37u : 4u)) ||
+        ((op > 4u) && (op != 0xFFu)) ||
+        (((sigReq & 1u) != 0) && (q[36] != 0))) {
+        _SLReset();
+        return _SErr(r, ver, SP_ERR_INVALID, 0);
+    }
+    if (g_layers < 2u) {
+        _SLReset();
+        return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+    }
+    if (op == 0) {
+        nb = 0;
+    }
+    else if (op == 0xFFu) {
+        nb = 4u;
+        bl = _SBlks(1u, 4u, blk);
+    }
+    else {
+        nb = 1u;
+        bl = _SBlk(op, blk);
+    }
+    n = 8u + bl + 32u + 2u;
+    if ((n + (((sigReq & 1u) != 0) ? 64u : 0u)) > g_sDts) {
+        _SLReset();
+        return _SErr(r, ver, SP_ERR_RSP_LARGE, 0);
+    }
+    r[0] = 0x12u;
+    r[1] = 0x60u;
+    r[2] = (op == 0) ? 4u : 0u; /* total number of measurement indices */
+    r[3] = 0;                   /* slot 0, no content change detection */
+    r[4] = nb;
+    _SLe(r + 5, bl, 3);
+    memcpy(r + 8, blk, bl);
+    if (wc_RNG_GenerateBlock(rng, r + 8u + bl, 32) != 0) {
+        _SLReset();
+        return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+    }
+    r[8u + bl + 32u] = 0;
+    r[8u + bl + 33u] = 0; /* OpaqueDataLength */
+    ret = wc_Sha256Update(&g_sL, q, ql);
+    if (ret == 0) {
+        ret = wc_Sha256Update(&g_sL, r, n);
+    }
+    if ((ret == 0) && ((sigReq & 1u) != 0)) {
+        ret = wc_Sha256Copy(&g_sL, &t);
+        if ((ret == 0) && (_SSign(rng, devId, &t, 1, r + n) != 0)) {
+            ret = -1;
+        }
+        n += 64u;
+        _SLReset(); /* the signature closes this log */
+    }
+    if (ret != 0) {
+        _SLReset();
+        return _SErr(r, ver, SP_ERR_UNSPEC, 0);
+    }
+    return n;
+}
+
 /* ------------------------------------------------------------------------ */
 
 void wh_Am26xx_DiceInit(const whAm26xxDicePlat* plat)
@@ -1075,6 +1499,9 @@ void wh_Am26xx_DiceInit(const whAm26xxDicePlat* plat)
     g_devMatch = 0;
     memset(g_provGot, 0, sizeof(g_provGot));
     memset(g_provTotal, 0, sizeof(g_provTotal));
+    g_sState  = 0;
+    g_sRspLen = 0;
+    g_sDts    = 0;
     memset(g_rec, 0, sizeof(g_rec));
     memset(g_ueid, 0, sizeof(g_ueid));
     memset(g_pub, 0, sizeof(g_pub));
@@ -1119,7 +1546,7 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t subSvcId,
      * reports FAILED, everything else is refused */
     if ((g_inited == 0) || (g_state == WH_AM26XX_DICE_STATE_FAILED)) {
         if (subSvcId != WH_AM26XX_SVC_DICE_STATUS) {
-            return (subSvcId <= WH_AM26XX_SVC_DICE_PROVISION)
+            return (subSvcId <= WH_AM26XX_SVC_DICE_SPDM)
                        ? WH_AM26XX_SVC_ERR_STATE
                        : WH_AM26XX_SVC_ERR_UNSUPPORTED_SVC;
         }
@@ -1300,6 +1727,51 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t subSvcId,
             return WH_AM26XX_SVC_ERR_STATE;
         }
         return _Provision(devId, in, inLen);
+
+    case WH_AM26XX_SVC_DICE_SPDM: {
+        uint32_t off, rl, tot, n;
+        uint8_t* rsp;
+
+        if (g_state != WH_AM26XX_DICE_STATE_SEALED) {
+            return WH_AM26XX_SVC_ERR_STATE;
+        }
+        if (g_plat.stage == NULL) {
+            return WH_AM26XX_SVC_ERR_DISABLED;
+        }
+        if ((inLen < 8u) || (outCap < 5u)) {
+            return WH_AM26XX_SVC_ERR_INVALID_ARGS;
+        }
+        off = (uint32_t)in[0] | ((uint32_t)in[1] << 8) |
+              ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
+        rl  = (uint32_t)in[4] | ((uint32_t)in[5] << 8) |
+              ((uint32_t)in[6] << 16) | ((uint32_t)in[7] << 24);
+        if ((rl != inLen - 8u) || ((rl != 0) && (off != 0))) {
+            return WH_AM26XX_SVC_ERR_INVALID_ARGS;
+        }
+        rsp = g_plat.stage + 2u * CERT_MAX;
+        if (rl != 0) {
+            if (rl > WH_AM26XX_SPDM_REQ_MAX) {
+                _SLReset();
+                g_sRspLen = _SErr(rsp, (g_sState >= 2u) ? 0x12u : 0x10u,
+                                  SP_ERR_REQ_LARGE, 0);
+            }
+            else {
+                g_sRspLen = _Spdm(rng, devId, in + 8, rl, rsp);
+            }
+        }
+        tot = g_sRspLen;
+        if ((tot == 0) || (off >= tot)) {
+            return WH_AM26XX_SVC_ERR_INVALID_ARGS;
+        }
+        n = tot - off;
+        if (n > outCap - 4u) {
+            n = outCap - 4u;
+        }
+        _SLe(out, tot, 4);
+        memcpy(out + 4, rsp + off, n);
+        *outLen = 4u + n;
+        return WH_AM26XX_SVC_ERR_NONE;
+    }
 
     default:
         return WH_AM26XX_SVC_ERR_UNSUPPORTED_SVC;

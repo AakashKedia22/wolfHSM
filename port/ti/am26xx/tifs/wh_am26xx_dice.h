@@ -48,6 +48,11 @@
  *           DeviceID private key is then zeroized.
  *   PROVISION  root cert + DeviceID cert (written once, after checks)
  *
+ * SPDM (P5, DICE-P5-SPEC.md): in the SEALED state sub-service SPDM answers
+ * SPDM 1.2 requests (VERSION, CAPABILITIES, ALGORITHMS, CHALLENGE_AUTH,
+ * MEASUREMENTS) with measurements from its own records, signed by the alias
+ * key behind the SPDM signing prefix.
+ *
  * Calls out of order return WH_AM26XX_SVC_ERR_STATE and change nothing. A
  * failing step zeroizes all secrets and the chain stays failed until reset.
  *
@@ -113,7 +118,8 @@ typedef struct {
     int (*nvmRead)(uint32_t id, uint32_t off, uint8_t* out, uint32_t len);
     int (*nvmWrite)(uint32_t id, const uint8_t* data, uint32_t len);
     /* Staging RAM for the two certs of PROVISION: 3 * WH_AM26XX_DICE_CERT_MAX
-     * bytes (root, DeviceID, scratch) (public data, may be extension RAM) */
+     * bytes (root, DeviceID, scratch) (public data, may be extension RAM).
+     * The third slot also holds the last SPDM response. */
     uint8_t* stage;
 } whAm26xxDicePlat;
 

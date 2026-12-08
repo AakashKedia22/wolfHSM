@@ -306,6 +306,8 @@ static int prov(const uint8_t* r, uint32_t rl, const uint8_t* d, uint32_t dl,
     return 0;
 }
 
+#include "test_spdm.inc"
+
 int main(void)
 {
     const char* outdir = getenv("DICE_TEST_OUT") ? getenv("DICE_TEST_OUT")
@@ -896,6 +898,8 @@ int main(void)
             }
         }
     }
+
+    spdm_tests(outdir);
 
     printf("dice host test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
