@@ -95,6 +95,10 @@
 #define WH_AM26XX_SVC_ERR_DISABLED        4 /* compiled out on the server */
 #define WH_AM26XX_SVC_ERR_STATE           5 /* call not allowed in the current
                                              * state (DICE chain order) */
+#define WH_AM26XX_SVC_ERR_EXISTS          6 /* DICE PROVISION: certs already stored */
+#define WH_AM26XX_SVC_ERR_CERT_PARSE      7 /* DICE PROVISION: not a usable DER cert */
+#define WH_AM26XX_SVC_ERR_CERT_SIG        8 /* DICE PROVISION: signature / issuer check failed */
+#define WH_AM26XX_SVC_ERR_CERT_KEY        9 /* DICE PROVISION: DeviceID cert key is not this HSM's */
 
 /* -------------------------------------------------------------------------
  * Message layout, carried in whMessageCustomCb_Data.buffer
@@ -215,6 +219,21 @@ typedef struct {
 #define WH_AM26XX_SVC_DICE_PUBKEY 0x0004u /* out 65 bytes, X9.63 */
 #define WH_AM26XX_SVC_DICE_TOKEN  0x0005u /* args challenge, out whAm26xxSvcDiceToken */
 #define WH_AM26XX_SVC_DICE_READ   0x0006u /* args whAm26xxSvcDiceRead, out token bytes */
+#define WH_AM26XX_SVC_DICE_DEVID_PUBKEY 0x0007u /* out 65 bytes: DeviceID public key (after L0) */
+#define WH_AM26XX_SVC_DICE_CERT_ALIAS   0x0008u /* args whAm26xxSvcDiceRead, out alias cert bytes (SEALED) */
+#define WH_AM26XX_SVC_DICE_PROVISION    0x0009u /* args whAm26xxSvcDiceProvision (SEALED, write-once) */
+
+/* NVM ids (client view, 8 bit) of the three certificate objects. The HSM keeps
+ * them NONMODIFIABLE | NONDESTROYABLE: clients can read them, not change them. */
+#define WH_AM26XX_DICE_NVM_ROOTCERT  0xD0u
+#define WH_AM26XX_DICE_NVM_DEVCERT   0xD1u
+#define WH_AM26XX_DICE_NVM_ALIASCERT 0xD2u
+#define WH_AM26XX_DICE_CERT_MAX      768u /* largest cert PROVISION accepts */
+
+/* whAm26xxSvcDiceStatus.certsStored bits */
+#define WH_AM26XX_DICE_CERT_ROOT  0x01u
+#define WH_AM26XX_DICE_CERT_DEV   0x02u
+#define WH_AM26XX_DICE_CERT_ALIAS 0x04u
 
 /* whAm26xxSvcDiceStatus.state */
 #define WH_AM26XX_DICE_STATE_IDLE     0u /* nothing measured since POR */
@@ -242,7 +261,9 @@ typedef struct {
     uint32_t tokenLen;   /* length of the token READ returns, 0 if none */
     uint32_t hsmVerLo;   /* HSMRt version (HsmClient_getVersion), low word */
     uint32_t hsmVerHi;   /* and high word (not in the token) */
-    uint32_t reserved;
+    uint32_t devCertMatch; /* 1: stored DeviceID cert holds this HSM's DeviceID key */
+    uint32_t certsStored;  /* WH_AM26XX_DICE_CERT_* bits, live */
+    uint32_t aliasCertLen; /* length of the alias cert CERT_ALIAS returns, 0 if none */
 } whAm26xxSvcDiceStatus;
 
 /* EXTEND args. name is the component description in the token, NUL padded
@@ -268,6 +289,18 @@ typedef struct {
     uint32_t offset;
     uint32_t len; /* at most WH_AM26XX_SVC_DATA_MAX */
 } whAm26xxSvcDiceRead;
+
+/* PROVISION: one chunk of the root cert (part 0) or the DeviceID cert (part 1),
+ * DER. Send each part from offset 0 in order. The HSM checks and stores both
+ * when both are complete. */
+#define WH_AM26XX_DICE_PROV_CHUNK 224u
+typedef struct {
+    uint32_t part;   /* 0 root, 1 DeviceID */
+    uint32_t offset;
+    uint32_t total;  /* length of the whole cert */
+    uint32_t len;    /* bytes in data */
+    uint8_t  data[WH_AM26XX_DICE_PROV_CHUNK];
+} whAm26xxSvcDiceProvision;
 
 /* whAm26xxSvcDevKeyStatus.flags */
 #define WH_AM26XX_DEVKEY_FLAG_KEYS     0x01u /* keys derived, self-test passed */
@@ -383,6 +416,16 @@ int wh_Am26xx_DiceGetPubKey(whClientContext* c,
 int wh_Am26xx_DiceGetToken(whClientContext* c, const uint8_t* challenge,
                            uint32_t challengeLen, uint8_t* buf, uint32_t cap,
                            uint32_t* outLen, int32_t* out_errCode);
+int wh_Am26xx_DiceGetDevIdPubKey(whClientContext* c,
+                                 uint8_t pub[WH_AM26XX_DICE_PUBKEY_LEN],
+                                 int32_t* out_errCode);
+/* alias certificate DER, read in chunks (length from STATUS aliasCertLen) */
+int wh_Am26xx_DiceGetAliasCert(whClientContext* c, uint8_t* buf, uint32_t cap,
+                               uint32_t* outLen, int32_t* out_errCode);
+/* send root and DeviceID cert; *out_errCode is the HSM verdict (0 stored) */
+int wh_Am26xx_DiceProvision(whClientContext* c, const uint8_t* root,
+                            uint32_t rootLen, const uint8_t* dev,
+                            uint32_t devLen, int32_t* out_errCode);
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */
 
 #endif /* !PORT_TI_AM26XX_WH_AM26XX_SVC_H_ */

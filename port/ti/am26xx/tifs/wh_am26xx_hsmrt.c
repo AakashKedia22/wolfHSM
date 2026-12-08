@@ -70,6 +70,7 @@
 #include "wolfhsm/wh_nvm.h"
 #include "wolfhsm/wh_nvm_flash.h"
 #include "wolfhsm/wh_portkey.h"
+#include "wolfhsm/wh_keyid.h"
 
 #include "port/ti/am26xx/wh_transport_am26xx.h"
 #include "port/ti/am26xx/wh_am26xx.h"
@@ -285,6 +286,57 @@ static uint64_t _DiceHsmVersion(void)
     return (uint64_t)HSMRT_VERSION;
 }
 
+/* Certificate objects of DICE (root, DeviceID, alias cert). They live in the
+ * NVM under the id a client with WH_AM26XX_HSMRT_CLIENT_ID sees as
+ * WH_AM26XX_DICE_NVM_*, so clients read them with wh_Client_NvmRead(). Flags
+ * NONMODIFIABLE | NONDESTROYABLE make the checked client paths (AddObject,
+ * Destroy) refuse them; the HSM itself writes them with the unchecked add. The
+ * add goes through the counting NVM callback: the keyring is dirty. */
+static uint8_t g_diceStage[2u * WH_AM26XX_DICE_CERT_MAX] WH_AM26XX_EXT_RAM;
+
+static whNvmId _DiceNvmId(uint32_t id)
+{
+    return wh_KeyId_TranslateObjectIdFromClient(
+        WH_KEYTYPE_NVM, WH_AM26XX_HSMRT_CLIENT_ID, (whKeyId)id);
+}
+
+static int _DiceNvmLen(uint32_t id, uint32_t* len)
+{
+    whNvmMetadata meta;
+
+    if (wh_Nvm_GetMetadata(g_nvm, _DiceNvmId(id), &meta) != WH_ERROR_OK) {
+        return -1;
+    }
+    *len = meta.len;
+    return 0;
+}
+
+static int _DiceNvmRead(uint32_t id, uint32_t off, uint8_t* out, uint32_t len)
+{
+    return (wh_Nvm_Read(g_nvm, _DiceNvmId(id), off, len, out) == WH_ERROR_OK)
+               ? 0
+               : -1;
+}
+
+static int _DiceNvmWrite(uint32_t id, const uint8_t* data, uint32_t len)
+{
+    whNvmMetadata meta;
+    static const char* const label[3] = {"dice-root", "dice-devid",
+                                         "dice-alias"};
+
+    memset(&meta, 0, sizeof(meta));
+    meta.id     = _DiceNvmId(id);
+    meta.access = WH_NVM_ACCESS_NONE;
+    meta.flags  = WH_NVM_FLAGS_NONMODIFIABLE | WH_NVM_FLAGS_NONDESTROYABLE;
+    meta.len    = (whNvmSize)len;
+    memcpy(meta.label, label[id - WH_AM26XX_DICE_NVM_ROOTCERT],
+           strlen(label[id - WH_AM26XX_DICE_NVM_ROOTCERT]));
+    return (wh_Nvm_AddObjectWithReclaim(g_nvm, &meta, (whNvmSize)len, data) ==
+            WH_ERROR_OK)
+               ? 0
+               : -1;
+}
+
 /* The chain starts empty at every HSM boot, layer 0 is measured by DICE_L0 */
 static void _DiceInit(void)
 {
@@ -298,6 +350,10 @@ static void _DiceInit(void)
     plat.l0Base    = (const uint8_t*)(uintptr_t)WH_AM26XX_DICE_L0_ADDR;
     plat.l0Len     = WH_AM26XX_DICE_L0_LEN;
     plat.l0Addr    = WH_AM26XX_DICE_L0_ADDR;
+    plat.nvmLen    = _DiceNvmLen;
+    plat.nvmRead   = _DiceNvmRead;
+    plat.nvmWrite  = _DiceNvmWrite;
+    plat.stage     = g_diceStage;
     wh_Am26xx_DiceInit(&plat);
 }
 #endif

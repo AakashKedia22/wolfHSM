@@ -6,6 +6,8 @@
 # 32 byte window of every DUMP: line it checks whether the window is
 #   - the UDS:  SHA-256(window) is the UEID of the token,
 #   - the IAK private key: window * G is the IAK public key,
+#   - the DeviceID private key: window * G is the public key of the DeviceID
+#     certificate (DICE:devcert line of the log, when present),
 #   - the final CDI (or CDI_0, with the app hash): HKDF as in the HSM leads to
 #     the IAK public key.
 #   dice_leakscan.py --log uart.log [--app-hash HEX]
@@ -44,16 +46,38 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--log", required=True)
     ap.add_argument("--app-hash")
+    ap.add_argument("--any-hex", action="store_true",
+                    help="scan every hex string of the log, not only DUMP: lines")
     a = ap.parse_args()
     data = open(a.log, "rb").read().decode("latin-1")
-    pub = bytes.fromhex(re.findall(r"DICE:pubkey:([0-9a-f]{130})", data)[-1])
-    tok = bytes.fromhex(re.findall(r"DICE:token1:([0-9a-f]+)", data)[-1])
+    from cryptography import x509
+    m = re.findall(r"DICE:pubkey:([0-9a-f]{130})", data)
+    if m:
+        pub = bytes.fromhex(m[-1])
+    else:  # the alias certificate holds the IAK public key
+        ac = re.findall(r"(?:DICE:aliascert|PROV:alias_cert):([0-9a-f]+)", data)
+        pub = x509.load_der_x509_certificate(bytes.fromhex(ac[-1])) \
+            .public_key().public_bytes(Encoding.X962,
+                                       PublicFormat.UncompressedPoint)
+    tm = re.findall(r"(?:DICE:token1|DICE:attoken|PROV:token):([0-9a-f]+)", data)
+    tok = bytes.fromhex(tm[-1])
     claims = cbor2.loads(cbor2.loads(tok)[2])
     ueid = claims[256]
     ueid_hash = ueid[1:]
     app_hash = bytes.fromhex(a.app_hash) if a.app_hash else \
-        claims[2399][1][2]
+        claims[2399][-1][2]
+    devpub = None
+    m = re.findall(r"DICE:devcert:([0-9a-f]+)", data)
+    if m:
+        devpub = x509.load_der_x509_certificate(bytes.fromhex(m[-1])) \
+            .public_key().public_bytes(Encoding.X962,
+                                       PublicFormat.UncompressedPoint)
+    m = re.findall(r"PROV:devid_pub:([0-9a-f]{130})", data)
+    if devpub is None and m:
+        devpub = bytes.fromhex(m[-1])
     dumps = re.findall(r"DUMP:(\w+):([0-9a-f]*)", data)
+    if a.any_hex:
+        dumps = [("uart", h) for h in re.findall(r"[0-9a-f]{64,}", data)]
     total = 0
     seen = set()
     hits = 0
@@ -70,6 +94,9 @@ def main():
                 hits += 1
             if pub_of(w) == pub:
                 print("LEAK: IAK private key in", tag, "offset", i)
+                hits += 1
+            if devpub is not None and pub_of(w) == devpub:
+                print("LEAK: DeviceID private key in", tag, "offset", i)
                 hits += 1
             if pub_of(iak_from_cdi(w)) == pub:
                 print("LEAK: final CDI in", tag, "offset", i)

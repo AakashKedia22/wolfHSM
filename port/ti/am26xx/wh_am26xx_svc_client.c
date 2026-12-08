@@ -465,4 +465,102 @@ int wh_Am26xx_DiceGetToken(whClientContext* c, const uint8_t* challenge,
     return WH_ERROR_OK;
 }
 
+int wh_Am26xx_DiceGetDevIdPubKey(whClientContext* c,
+                                 uint8_t pub[WH_AM26XX_DICE_PUBKEY_LEN],
+                                 int32_t* out_errCode)
+{
+    if (pub == NULL) {
+        return WH_ERROR_BADARGS;
+    }
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE,
+                            WH_AM26XX_SVC_DICE_DEVID_PUBKEY, NULL, 0, pub,
+                            WH_AM26XX_DICE_PUBKEY_LEN, out_errCode);
+}
+
+int wh_Am26xx_DiceGetAliasCert(whClientContext* c, uint8_t* buf, uint32_t cap,
+                               uint32_t* outLen, int32_t* out_errCode)
+{
+    whAm26xxSvcDiceStatus st;
+    whAm26xxSvcDiceRead   rd;
+    uint32_t              off = 0;
+    int                   ret;
+
+    if ((buf == NULL) || (outLen == NULL) || (out_errCode == NULL)) {
+        return WH_ERROR_BADARGS;
+    }
+    *outLen = 0;
+    ret = wh_Am26xx_DiceStatus(c, &st, out_errCode);
+    if ((ret != WH_ERROR_OK) || (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
+        return ret;
+    }
+    if ((st.aliasCertLen == 0) || (st.aliasCertLen > cap)) {
+        return WH_ERROR_BUFFER_SIZE;
+    }
+    while (off < st.aliasCertLen) {
+        uint32_t n = st.aliasCertLen - off;
+
+        if (n > WH_AM26XX_SVC_DATA_MAX) {
+            n = WH_AM26XX_SVC_DATA_MAX;
+        }
+        memset(&rd, 0, sizeof(rd));
+        rd.offset = off;
+        rd.len    = n;
+        ret = _SvcRequestFixed(c, WH_AM26XX_SVC_DICE,
+                               WH_AM26XX_SVC_DICE_CERT_ALIAS, &rd,
+                               (uint32_t)sizeof(rd), buf + off, n,
+                               out_errCode);
+        if ((ret != WH_ERROR_OK) || (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
+            return ret;
+        }
+        off += n;
+    }
+    *outLen = st.aliasCertLen;
+    return WH_ERROR_OK;
+}
+
+int wh_Am26xx_DiceProvision(whClientContext* c, const uint8_t* root,
+                            uint32_t rootLen, const uint8_t* dev,
+                            uint32_t devLen, int32_t* out_errCode)
+{
+    whAm26xxSvcDiceProvision a;
+    uint32_t                 part;
+    int                      ret = WH_ERROR_OK;
+
+    if ((root == NULL) || (dev == NULL) || (out_errCode == NULL) ||
+        (rootLen == 0) || (devLen == 0) ||
+        (rootLen > WH_AM26XX_DICE_CERT_MAX) ||
+        (devLen > WH_AM26XX_DICE_CERT_MAX)) {
+        return WH_ERROR_BADARGS;
+    }
+    *out_errCode = WH_AM26XX_SVC_ERR_NONE;
+    for (part = 0; part < 2; part++) {
+        const uint8_t* p     = (part == 0) ? root : dev;
+        uint32_t       total = (part == 0) ? rootLen : devLen;
+        uint32_t       off   = 0;
+
+        while (off < total) {
+            uint32_t n = total - off;
+
+            if (n > WH_AM26XX_DICE_PROV_CHUNK) {
+                n = WH_AM26XX_DICE_PROV_CHUNK;
+            }
+            memset(&a, 0, sizeof(a));
+            a.part   = part;
+            a.offset = off;
+            a.total  = total;
+            a.len    = n;
+            memcpy(a.data, p + off, n);
+            ret = _SvcRequestFixed(c, WH_AM26XX_SVC_DICE,
+                                   WH_AM26XX_SVC_DICE_PROVISION, &a,
+                                   (uint32_t)sizeof(a), NULL, 0, out_errCode);
+            if ((ret != WH_ERROR_OK) ||
+                (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
+                return ret;
+            }
+            off += n;
+        }
+    }
+    return ret;
+}
+
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */

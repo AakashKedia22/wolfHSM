@@ -38,6 +38,16 @@
  *                   reduced into [1, n-1]; the CDI is zeroized
  *   TOKEN   COSE_Sign1 over the claims, ESP256, signed with d
  *
+ * Device identity certificates (P4, DICE-P4-SPEC.md):
+ *   L0      DeviceID: seed = HKDF(UDS, salt H_HSM, info "WOLFBOOT-DEVICEID"),
+ *           d = HKDF(seed, salt "WOLFBOOT-DEVICEID", info "...-KEY"), reduced
+ *           into [1, n-1]; public key by the PKA. d lives until SEAL.
+ *   SEAL    the alias certificate (X.509, DiceTcbInfo) for the IAK is built
+ *           from a fixed DER template and signed with the DeviceID key; it is
+ *           stored in NVM only when its TBS differs from the stored one. The
+ *           DeviceID private key is then zeroized.
+ *   PROVISION  root cert + DeviceID cert (written once, after checks)
+ *
  * Calls out of order return WH_AM26XX_SVC_ERR_STATE and change nothing. A
  * failing step zeroizes all secrets and the chain stays failed until reset.
  *
@@ -94,6 +104,17 @@ typedef struct {
     uint32_t       l0Len;
     /* Address reported in STATUS (the number l0Base was made from) */
     uint32_t l0Addr;
+    /* Certificate storage (optional: without it the service has no alias cert,
+     * PROVISION is refused with ERR_DISABLED). ids are WH_AM26XX_DICE_NVM_*.
+     * nvmLen returns 0 and the object length when the object exists. nvmWrite
+     * stores (or replaces) a server-internal object that clients can read but
+     * not modify or destroy, and counts as a keyring change. */
+    int (*nvmLen)(uint32_t id, uint32_t* len);
+    int (*nvmRead)(uint32_t id, uint32_t off, uint8_t* out, uint32_t len);
+    int (*nvmWrite)(uint32_t id, const uint8_t* data, uint32_t len);
+    /* Staging RAM for the two certs of PROVISION: 2 * WH_AM26XX_DICE_CERT_MAX
+     * bytes (public data, may be extension RAM) */
+    uint8_t* stage;
 } whAm26xxDicePlat;
 
 /* Reset the chain and set the platform. Call once at HSM start. */

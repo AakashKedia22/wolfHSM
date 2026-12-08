@@ -28,8 +28,24 @@ OBJS := $(patsubst %.c,$(BUILD)/wc/%.o,$(notdir $(WC_SRC))) \
 vpath %.c $(WOLFSSL_DIR)/wolfcrypt/src $(WOLFCOSE_DIR)/src $(HERE)
 
 .PHONY: run clean
+OUT ?= $(BUILD)/out
+PYTHON ?= python3
+TOOLS := $(AM26XX)/tools
+# Pass 1: core checks, dumps the DeviceID key, alias cert and token of a chain.
+# Pass 2 (needs python cryptography + cbor2): test PKI for the DeviceID,
+# PROVISION checks, then the Python chain verifier (tools/dice_pki.py verify,
+# including openssl verify) on the host chain.
 run: $(BUILD)/test_dice
-	$(BUILD)/test_dice
+	@mkdir -p $(OUT)
+	DICE_TEST_OUT=$(OUT) $(BUILD)/test_dice
+	@if $(PYTHON) -c "import cryptography, cbor2" 2>/dev/null; then \
+	  $(PYTHON) $(HERE)/gen_test_pki.py $(OUT) && \
+	  DICE_TEST_OUT=$(OUT) DICE_TEST_PKI=$(OUT) $(BUILD)/test_dice && \
+	  $(PYTHON) $(TOOLS)/dice_pki.py verify --root $(OUT)/root.der \
+	    --devid $(OUT)/devid.der --alias $(OUT)/alias_cert.der \
+	    --token $(OUT)/p4_token.hex --nonce $(OUT)/p4_nonce.hex \
+	    --accepted $(OUT)/accepted.json; \
+	else echo "python cryptography/cbor2 missing: PROVISION and chain checks skipped"; fi
 
 $(BUILD)/test_dice: $(OBJS)
 	@$(CC) -o $@ $^ -lm

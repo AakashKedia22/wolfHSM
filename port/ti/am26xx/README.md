@@ -727,6 +727,54 @@ missing or failing `hsmMeasure` leaves the chain failed.
 `cbor2`) and checks the component order (`hsm-firmware`, `wolfboot`,
 `boot-image`); `--expect-hsm-hash` pins H_HSM.
 
+### Device identity certificates (P4)
+
+On top of the token the HSM holds a device identity certificate chain, so a
+server needs no per-device enrollment after a wolfBoot or app update. Design
+and the deviations are in the wolfBoot AM263Px `DICE-P4-SPEC.md`.
+
+```
+test root CA (host, TEST ONLY)
+  +- DeviceID cert (CA:TRUE pathlen 0, DiceTcbInfo fwid H_HSM), issued once per chip and per HSM firmware
+       +- alias cert (CA:FALSE, DiceTcbInfo fwids H_L0 and boot image), built and signed by the HSM at SEAL
+            key = the IAK, signs the token
+```
+
+- DeviceID key: at L0, `HKDF(UDS, salt H_HSM, "WOLFBOOT-DEVICEID")`, then
+  `HKDF(seed, "WOLFBOOT-DEVICEID", "WOLFBOOT-DEVICEID-KEY")`, reduced into
+  [1, n-1], public key on the PKA. The private key lives in `.bss` until SEAL
+  and then is zeroized. The only thing it signs is the alias TBS built at SEAL.
+- Alias cert: fixed 477 byte TBS template (`tools/gen_alias_template.py`), only
+  the serial, UEID, IAK public key, key id and two fwids are filled in. It is
+  signed and stored as NVM object `0xD2` only when the stored one has another
+  TBS (a firmware change); a plain reboot writes nothing.
+- NVM objects (client ids): `0xD0` root cert, `0xD1` DeviceID cert, `0xD2` alias
+  cert. Flags `NONMODIFIABLE | NONDESTROYABLE`: clients read them with
+  `wh_Client_NvmRead`, add/destroy returns `WH_ERROR_ACCESS`. The HSM writes
+  them with the unchecked NVM add (platform hook `nvmWrite` in
+  `wh_am26xx_hsmrt.c`), so the keyring export (and the app's persist when
+  dirty) carries them like any NVM object.
+- New sub-services: `DEVID_PUBKEY` 7 (after L0), `CERT_ALIAS` 8 (SEALED,
+  `{offset, len}`), `PROVISION` 9 (SEALED, chunks of root then DeviceID cert).
+  STATUS gains `devCertMatch`, `certsStored`, `aliasCertLen`.
+- PROVISION checks on the HSM before it stores anything (minimal DER walk,
+  ECDSA verify on the PKA): both certs parse, the root is self-signed, the
+  DeviceID cert is signed by that root and names it as issuer, and its public key
+  is this HSM's DeviceID key. Refused with distinct codes (6 exists, 7 parse, 8
+  signature, 9 key). Write once; after an HSM firmware change
+  (`devCertMatch` 0) a new DeviceID cert under the same root replaces the stale one.
+- Host tools: `tools/dice_pki.py` (`init-root`, `issue-devid` with proof of
+  possession and the H_HSM reference check, `verify` with the full chain and
+  `openssl verify`), `tools/dice_pki_test.py` (every verify failure has its own
+  reason), `tools/dice_leakscan.py` (also checks the DeviceID key).
+- Host test `test/dice_host` (`make ... run`): derivation, template (parsed and
+  verified with wolfCrypt, then Python `dice_pki.py verify` + openssl),
+  write-once, re-certification, storage failure.
+
+HSM footprint of P4 (HW crypto, SHE test image): +4176 bytes of code and
+read-only data (free 8560 -> 4384), +128 bytes `.bss` (free 1592), +1.5 KB
+extension RAM.
+
 ## Running and tests
 
 ### Boot
