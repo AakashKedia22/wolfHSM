@@ -176,6 +176,8 @@ uint32_t wh_Am26xx_ServerCallerCore(void)
     return g_callerCore;
 }
 
+void wh_Am26xx_HsmrtFirstRequest(void);
+
 int32_t wh_Am26xx_ServerWolfHsmSvc(uint8_t remoteCoreId, uint8_t remoteClientId,
                                   const uint8_t* req, uint32_t reqLen,
                                   uint8_t* resp, uint32_t respCap,
@@ -224,6 +226,7 @@ int32_t wh_Am26xx_ServerWolfHsmSvc(uint8_t remoteCoreId, uint8_t remoteClientId,
         (void)wh_Server_SetConnected(channel->server, WH_COMM_CONNECTED);
     }
 
+    wh_Am26xx_HsmrtFirstRequest();
     g_callerCore = remoteCoreId;
     rc = wh_Server_HandleRequestMessage(channel->server);
     g_callerCore = 0xFFFFFFFFu;

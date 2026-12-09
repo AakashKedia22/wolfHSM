@@ -42,6 +42,11 @@ def iak_from_cdi(cdi):
     return hkdf(seed, b"WOLFBOOT-IAK", b"WOLFBOOT-IAK-KEY")
 
 
+def devid_from_cdi0(cdi0):
+    seed = hkdf(cdi0, b"WOLFBOOT-DEVICEID", b"WOLFBOOT-DEVICEID")
+    return hkdf(seed, b"WOLFBOOT-DEVICEID", b"WOLFBOOT-DEVICEID-KEY")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--log", required=True)
@@ -60,12 +65,24 @@ def main():
             .public_key().public_bytes(Encoding.X962,
                                        PublicFormat.UncompressedPoint)
     tm = re.findall(r"(?:DICE:token1|DICE:attoken|PROV:token):([0-9a-f]+)", data)
-    tok = bytes.fromhex(tm[-1])
-    claims = cbor2.loads(cbor2.loads(tok)[2])
-    ueid = claims[256]
+    if tm:
+        tok = bytes.fromhex(tm[-1])
+        claims = cbor2.loads(cbor2.loads(tok)[2])
+        ueid = claims[256]
+        app_hash = bytes.fromhex(a.app_hash) if a.app_hash else \
+            claims[2399][-1][2]
+    else:
+        # P6 logs without a token: the UEID is in the alias certificate issuer
+        # (serialNumber) and the app hash is its DiceTcbInfo FWID
+        sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+        import dice_pki as P
+        from cryptography.x509.oid import NameOID
+        ac = re.findall(r"(?:DICE:aliascert|PROV:alias_cert):([0-9a-f]+)", data)
+        cert = x509.load_der_x509_certificate(bytes.fromhex(ac[-1]))
+        ueid = bytes.fromhex(cert.issuer.get_attributes_for_oid(NameOID.SERIAL_NUMBER)[0].value)
+        fw = P.tcbinfo_parse(cert.extensions.get_extension_for_oid(P.OID_TCB).value.value)["fwids"]
+        app_hash = bytes.fromhex(a.app_hash) if a.app_hash else fw[-1]
     ueid_hash = ueid[1:]
-    app_hash = bytes.fromhex(a.app_hash) if a.app_hash else \
-        claims[2399][-1][2]
     devpub = None
     m = re.findall(r"DICE:devcert:([0-9a-f]+)", data)
     if m:
@@ -100,6 +117,9 @@ def main():
                 hits += 1
             if pub_of(iak_from_cdi(w)) == pub:
                 print("LEAK: final CDI in", tag, "offset", i)
+                hits += 1
+            if devpub is not None and pub_of(devid_from_cdi0(w)) == devpub:
+                print("LEAK: CDI_0 in", tag, "offset", i, "(DeviceID key)")
                 hits += 1
             cdi1 = hkdf(w, app_hash, b"WOLFBOOT-CDI")
             if pub_of(iak_from_cdi(cdi1)) == pub:

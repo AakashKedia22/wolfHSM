@@ -87,6 +87,11 @@ static int _ReadCopy(uint32_t idx, uint32_t* seq, uint32_t* payloadLen)
                                           seq, payloadLen);
 }
 
+#ifdef WH_AM26XX_DICE_PROBE
+/* test builds: what the boot time load saw (R11c root cause) */
+uint32_t wh_am26xx_kl_dbg[28];
+#endif
+
 int wh_Am26xx_KeyLoadFromFlash(whServerContext* server)
 {
     uint32_t seq[2]  = {0, 0};
@@ -112,6 +117,25 @@ int wh_Am26xx_KeyLoadFromFlash(whServerContext* server)
         return 0;
     }
 
+#ifdef WH_AM26XX_DICE_PROBE
+    {
+        static const uint32_t offs[3] = {0xFD0000u, 0xFE0000u, 0xFF0000u};
+        static uint32_t calls;
+        uint32_t k, base = (calls++ == 0) ? 0u : 10u; /* first load at HSM start, then the retry */
+        {
+            uint32_t r;
+            for (r = 0; r < 4; r++) { /* DEV_INSTR_RD 0x04, DEV_INSTR_WR 0x08, DEV_DELAY 0x0C, RD_DATA_CAPTURE 0x10 */
+                wh_am26xx_kl_dbg[20 + (base ? 4 : 0) + r] = *(volatile uint32_t*)(OSPI0_CFG_BASE + 4u + 4u * r);
+            }
+        }
+        wh_am26xx_kl_dbg[base + 0] = *(volatile uint32_t*)(OSPI0_CFG_BASE + OSPI_CONFIG_REG);
+        for (k = 0; k < 3; k++) {
+            wh_am26xx_kl_dbg[base + 1 + 3 * k] = *(volatile uint32_t*)(OSPI0_DATA_BASE + offs[k]);
+            wh_am26xx_kl_dbg[base + 2 + 3 * k] = *(volatile uint32_t*)(OSPI0_DATA_BASE + offs[k] + 4u);
+            wh_am26xx_kl_dbg[base + 3 + 3 * k] = *(volatile uint32_t*)(OSPI0_DATA_BASE + offs[k] + 8u);
+        }
+    }
+#endif
     valid[0] = (_ReadCopy(0, &seq[0], &plen[0]) == 0);
     valid[1] = (_ReadCopy(1, &seq[1], &plen[1]) == 0);
     if (!valid[0] && !valid[1]) {

@@ -24,3 +24,5 @@ scan_out/*
 
 # Test output
 test-suite.log
+__pycache__/
+*.pyc

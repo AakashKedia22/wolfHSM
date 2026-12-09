@@ -52,6 +52,8 @@ WH_DICE_BOOT_AS_ROM ?= 1
 WH_DICE_ALIAS_VERIFY ?= no
 # yes: step 0 probe sub-service of the R5SS0 reset latch (test builds only)
 WH_DICE_PROBE ?= no
+# yes: stage timestamps for the T1 timing test (HSM clock), test builds only
+WH_DICE_TIMING ?= no
 ifeq ($(WH_DICE),yes)
 DEFINES_common += -DWH_AM26XX_DICE -DWH_AM26XX_DICE_BOOT_AS_ROM=$(WH_DICE_BOOT_AS_ROM) \
 	-DWH_AM26XX_DICE_L0_ADDR=$(WH_AM26XX_DICE_L0_ADDR)u \
@@ -64,6 +66,9 @@ DEFINES_common += -DWH_AM26XX_DICE_ALIAS_VERIFY
 endif
 ifeq ($(WH_DICE_PROBE),yes)
 DEFINES_common += -DWH_AM26XX_DICE_PROBE
+endif
+ifeq ($(WH_DICE_TIMING),yes)
+DEFINES_common += -DWH_AM26XX_DICE_TIMING
 endif
 endif
 
@@ -244,7 +249,8 @@ WH_CFG := WH_HW_CRYPTO=$(WH_HW_CRYPTO) WH_EXTRA_DEFINES=$(WH_EXTRA_DEFINES) \
 	WH_AM26XX_DICE_L0_LEN=$(WH_AM26XX_DICE_L0_LEN) \
 	WH_DICE_L0_SELF_REPORT=$(WH_DICE_L0_SELF_REPORT) \
 	WH_DICE_BOOT_AS_ROM=$(WH_DICE_BOOT_AS_ROM) \
-	WH_DICE_ALIAS_VERIFY=$(WH_DICE_ALIAS_VERIFY) WH_DICE_PROBE=$(WH_DICE_PROBE)
+	WH_DICE_ALIAS_VERIFY=$(WH_DICE_ALIAS_VERIFY) WH_DICE_PROBE=$(WH_DICE_PROBE) \
+	WH_DICE_TIMING=$(WH_DICE_TIMING)
 $(shell mkdir -p $(dir $(WH_CFG_FILE)); \
 	[ "`cat $(WH_CFG_FILE) 2>/dev/null`" = "$(WH_CFG)" ] || \
 	echo "$(WH_CFG)" > $(WH_CFG_FILE))

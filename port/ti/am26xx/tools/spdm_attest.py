@@ -146,6 +146,8 @@ class Session:
         self.A = b""
         self.B = b""
         self.stats = []   # (what, seconds)
+        self.msgs = []    # (what, request, response) for --dump
+        self.vt = {}      # host verify times (T1): name -> seconds
 
     def exchange(self, req, what):
         """One SPDM request/response over the line protocol."""
@@ -162,6 +164,7 @@ class Session:
                 except ValueError:
                     raise Abort("TRANSPORT", "%s: malformed SPDM< line" % what)
                 self.stats.append((what, time.time() - t0))
+                self.msgs.append((what, req.hex(), r.hex()))
                 return r
             if l.startswith("SPDM!"):
                 raise Abort("TRANSPORT", "%s: device refused: %s" % (what, l))
@@ -277,7 +280,10 @@ class Session:
         r.check(ca[-SIG_LEN - 2:-SIG_LEN] == b"\0\0", "CHALLENGE_FORMAT",
                 "OpaqueDataLength 0")
         m2 = self.A + self.B + q + ca[:-SIG_LEN]
-        r.check(spdm_verify(pub, ca[-SIG_LEN:], m2, CTX_CHAL), "SIG_CHALLENGE",
+        _t = time.perf_counter()
+        _ok = spdm_verify(pub, ca[-SIG_LEN:], m2, CTX_CHAL)
+        self.vt["challenge_sig_verify"] = time.perf_counter() - _t
+        r.check(_ok, "SIG_CHALLENGE",
                 "CHALLENGE_AUTH signature valid over A||B||C with the alias key "
                 "(SPDM prefix, 'responder-challenge_auth signing')",
                 "CHALLENGE_AUTH signature does not verify over A||B||C")
@@ -322,7 +328,10 @@ class Session:
                 "signed response: slot 0, no opaque data",
                 "signed response header/opaque fields wrong")
         L2 = self.A + q0 + m0 + q1 + m1[:-SIG_LEN]
-        r.check(spdm_verify(pub, m1[-SIG_LEN:], L2, CTX_MEAS), "SIG_MEASUREMENTS",
+        _t = time.perf_counter()
+        _ok = spdm_verify(pub, m1[-SIG_LEN:], L2, CTX_MEAS)
+        self.vt["measurements_sig_verify"] = time.perf_counter() - _t
+        r.check(_ok, "SIG_MEASUREMENTS",
                 "MEASUREMENTS signature valid over A||M with the alias key; "
                 "the fresh requester nonce is part of the signed transcript",
                 "MEASUREMENTS signature does not verify (changed data, old "
@@ -420,14 +429,18 @@ def run(a, log):
                   "chain header root hash == SHA-256 of the root certificate",
                   "chain header root hash does not match the root certificate")
         try:
+            _t = time.perf_counter()
             info, alias_pub_obj, app_fwid, flags, devid = P.verify_certs(
                 root_t, root_d, devid_d, alias_d, P.now_utc(None))
+            ses.vt["chain_verify_python"] = time.perf_counter() - _t
         except P.PkiError as e:
             rep.fail("CHAIN_" + e.code, e.msg)
             raise Abort("CHAIN", "the certificate chain is not accepted, stopping")
         for l in info:
             rep.ok("chain: " + l)
+        _t = time.perf_counter()
         ok, out = P.openssl_verify(root_t, devid_d, alias_d, None)
+        ses.vt["chain_verify_openssl"] = time.perf_counter() - _t
         rep.check(ok, "OPENSSL", "openssl verify of the chain: OK",
                   "openssl verify failed: %s" % out)
         pub = P.point_of(alias_pub_obj)
@@ -471,6 +484,11 @@ def run(a, log):
             raise Abort("DONE", "")
         json.dump(sorted(hist | {n.hex() for n in seen}), open(a.history, "w"))
         log("   block 1 type 0x%02x %s" % (blocks[0]["type"], v1.hex()))
+        if getattr(a, "timing", False):
+            # unsigned GET_MEASUREMENTS (all blocks), for comparison with the signed one
+            mq = bytes([0x12, REQ_MEAS, 0x00, 0xFF])
+            mr = ses.get(mq, RSP_MEAS, "GET_MEASUREMENTS(all, unsigned)")
+            log("   unsigned GET_MEASUREMENTS: %d bytes response" % len(mr))
         if a.stats:
             # device side counters (R10): HSM IPC calls and hash calls
             link.send_line("SPDM:STATS")
@@ -482,6 +500,18 @@ def run(a, log):
         if e.code != "DONE":
             rep.fail(e.code, e.msg)
     finally:
+        if ses is not None and getattr(a, "timing_json", None):
+            def wire(n):  # 115200 8N1: 10 bit times per character; line = "SPDM> " + hex + "\n"
+                return (6 + 2 * n + 1) * 10.0 / 115200
+            rows = []
+            for (w, q, r), (_, t) in zip(ses.msgs, ses.stats):
+                rows.append({"msg": w, "req_bytes": len(q) // 2, "rsp_bytes": len(r) // 2,
+                             "wall_s": t, "uart_req_s": wire(len(q) // 2), "uart_rsp_s": wire(len(r) // 2)})
+            json.dump({"messages": rows, "host_verify_s": ses.vt, "baud": 115200}, open(a.timing_json, "w"), indent=1)
+        if ses is not None and getattr(a, "dump", None):
+            json.dump([{"msg": w, "request": q, "response": r, "seconds": t}
+                       for (w, q, r), (_, t) in zip(ses.msgs, ses.stats)],
+                      open(a.dump, "w"), indent=1)
         if ses is not None:
             log("timing (s): " + ", ".join("%s %.2f" % (w, t) for w, t in ses.stats))
         if link is not None:
@@ -515,6 +545,9 @@ def main():
     ap.add_argument("--tamper-meas", action="store_true")
     ap.add_argument("--tamper-challenge", action="store_true")
     ap.add_argument("--tamper-chain", action="store_true")
+    ap.add_argument("--timing", action="store_true", help="also time an unsigned GET_MEASUREMENTS")
+    ap.add_argument("--timing-json", help="write per message wall time, wire time and host verify times")
+    ap.add_argument("--dump", help="write every request/response (hex) and its time to this JSON file")
     ap.add_argument("--stats", action="store_true", help="ask the app for its HSM call counters at the end")
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--boot-wait", type=float, default=90.0)

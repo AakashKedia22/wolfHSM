@@ -16,6 +16,7 @@
 
 #include "wh_am26xx_dice.c" /* statics are checked below */
 #include "port/ti/am26xx/wh_am26xx_blobstore_fmt.h"
+#include "port/ti/am26xx/tifs/wh_am26xx_keyload.h"
 
 #include <wolfssl/wolfcrypt/asn_public.h>
 #include <wolfcose/wolfcose.h>
@@ -403,6 +404,13 @@ int main(void)
     wc_InitRng(&rng);
 
     /* CRC self test (standard CRC-32 vector) */
+    /* late key load retry policy (R11c): only while nothing loaded and the client did
+     * not touch the NVM since boot */
+    CHECK(wh_Am26xx_KeyLoadRetryAllowed(WH_AM26XX_KEYLOAD_NO_STORE, 0) == 1);
+    CHECK(wh_Am26xx_KeyLoadRetryAllowed(WH_AM26XX_KEYLOAD_NO_STORE, 1) == 0); /* client wrote NVM */
+    CHECK(wh_Am26xx_KeyLoadRetryAllowed(WH_AM26XX_KEYLOAD_NO_STORE, 7) == 0);
+    CHECK(wh_Am26xx_KeyLoadRetryAllowed(WH_AM26XX_KEYLOAD_DONE, 0) == 0);     /* already loaded */
+    CHECK(wh_Am26xx_KeyLoadRetryAllowed(WH_AM26XX_KEYLOAD_DONE, 1) == 0);
     CHECK(wh_Am26xx_BlobStoreCrc32(0, (const uint8_t*)"123456789", 9) ==
           0xCBF43926u);
 
@@ -782,10 +790,14 @@ int main(void)
         CHECK(run_chain(&a, chal, 32, ah, sg, 5, 1) == 0);
         CHECK(call(WH_AM26XX_SVC_DICE_LSIGN, &ls, sizeof(ls), sig, 64, &olen)
               == 0);
-        /* the lock before SEAL does not break the later SEAL */
-        wh_Am26xx_DiceLock();
+        /* a lock set while the chain is being built (before SEAL) does not
+         * break SEAL and holds afterwards */
         setup();
         CHECK(call(WH_AM26XX_SVC_DICE_L0, NULL, 0, NULL, 0, NULL) == 0);
+        wh_Am26xx_DiceLock();
+        CHECK(call(WH_AM26XX_SVC_DICE_SEAL, NULL, 0, NULL, 0, NULL) == 0);
+        CHECK(call(WH_AM26XX_SVC_DICE_LSIGN, &ls, sizeof(ls), sig, 64, &olen) ==
+              WH_AM26XX_SVC_ERR_LOCKED);
     }
 
     /* 8. core binding: L0/EXTEND/SEAL/TOKEN/LSIGN only from R5F0_0 */

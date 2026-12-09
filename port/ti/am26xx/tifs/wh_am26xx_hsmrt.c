@@ -52,6 +52,9 @@
 #include <modules/asset/asset.h>
 #include <modules/hsmserver/hsm_version.h>
 #include <drivers/secmgr/secmgr.h>
+#ifdef WH_AM26XX_DICE_TIMING
+#include <kernel/dpl/ClockP.h>
+#endif
 
 #include "wolfssl/wolfcrypt/settings.h"
 #include "wolfssl/wolfcrypt/types.h"
@@ -79,6 +82,7 @@
 #include "wh_am26xx_hsmrt.h"
 #include "wh_am26xx_devkey.h"
 #include "wh_am26xx_keyload.h"
+#include "port/ti/am26xx/wh_am26xx_blobstore_fmt.h"
 #include "wh_am26xx_keyring.h"
 #ifdef WH_AM26XX_DICE
 #include "wh_am26xx_dice.h"
@@ -338,6 +342,24 @@ static uint32_t _DiceDbgState(void)
 
 /* The OSPI DAC window of the certificate chain storage, or NULL when the SBL
  * left OSPI0 without direct access */
+#ifdef WH_AM26XX_DICE_TIMING
+/* HSM time stamps for the T1 timing build: the Cortex-M4 DWT cycle counter, raw
+ * core cycles (the app converts them to microseconds with the clock rate it
+ * measures against the R5F clock). ClockP_getTimeUsec() of the HSM is not usable:
+ * it scales the SysTick count as if it counted up and its tick period is not 1 ms
+ * (the time it reports runs about 8 times too fast). The counter wraps after 2^32
+ * cycles, deltas stay right. */
+static void _DiceTimeInit(void)
+{
+    *(volatile uint32_t*)0xE000EDFCu |= (1u << 24); /* DEMCR.TRCENA */
+    *(volatile uint32_t*)0xE0001000u |= 1u;         /* DWT_CTRL.CYCCNTENA */
+}
+static uint32_t _DiceTimeUs(void)
+{
+    return *(volatile uint32_t*)0xE0001004u; /* DWT_CYCCNT */
+}
+#endif
+
 static const uint8_t* _DiceCertStore(void)
 {
     uint32_t cfg = *(volatile const uint32_t*)0x53808000u; /* OSPI0 CONFIG_REG */
@@ -390,6 +412,66 @@ static void _DiceLegacyCleanup(void)
     }
 }
 
+#ifdef WH_AM26XX_DICE_PROBE
+/* Test builds only (R11c root cause): the key load status of this HSM boot and
+ * what the HSM sees now in the OSPI DAC window at the two blob store sectors */
+int32_t wh_Am26xx_DiceProbeKeyload(uint32_t* o)
+{
+    uint32_t st, seq, ld, fl, i;
+    volatile const uint32_t* a = (volatile const uint32_t*)(uintptr_t)(0x60000000u + 0xFE0000u);
+    volatile const uint32_t* b = (volatile const uint32_t*)(uintptr_t)(0x60000000u + 0xFF0000u);
+
+    static uint8_t pc[8704] __attribute__((aligned(8))) WH_AM26XX_EXT_RAM;
+    uint32_t       pseq = 0, plen = 0;
+
+    wh_Am26xx_KeyLoadGetStatus(&st, &seq, &ld, &fl);
+    o[0] = st; o[1] = seq; o[2] = ld; o[3] = *(volatile uint32_t*)0x53808000u; /* CONFIG_REG at this request */
+    for (i = 0; i < 4; i++) { o[4 + i] = a[i]; o[8 + i] = *(volatile uint32_t*)(0x53808004u + 4u * i); /* regs 04..10 now */ }
+    /* what the key load does, now: memcpy of the whole copy, then CheckSector */
+    memcpy(pc, (const void*)b, sizeof(pc));
+    o[12] = (uint32_t)wh_Am26xx_BlobStoreCheckSector(pc, sizeof(pc), &pseq, &plen);
+    o[13] = pseq;
+    /* the same with 32 bit loads */
+    for (i = 0; i < sizeof(pc) / 4u; i++) { ((uint32_t*)pc)[i] = b[i]; }
+    o[14] = (uint32_t)wh_Am26xx_BlobStoreCheckSector(pc, sizeof(pc), &pseq, &plen);
+    o[15] = plen;
+    {
+        extern uint32_t wh_am26xx_kl_dbg[28];
+        for (i = 0; i < 28; i++) { o[16 + i] = wh_am26xx_kl_dbg[i]; }
+    }
+    return 0;
+}
+#endif
+
+#ifdef WH_AM26XX_DICE_PROBE
+/* Test builds only: create the three certificate objects the way P4 stored
+ * them (client ids 0xD0..0xD2, NONMODIFIABLE | NONDESTROYABLE), to test the
+ * migration (_DiceLegacyCleanup) on a board. */
+int32_t wh_Am26xx_DiceProbeLegacy(void)
+{
+    uint32_t i;
+
+    for (i = 0; i < 3; i++) {
+        whNvmMetadata meta;
+        uint8_t       data[16];
+
+        memset(&meta, 0, sizeof(meta));
+        memset(data, (int)(0xA0 + i), sizeof(data));
+        meta.id     = wh_KeyId_TranslateObjectIdFromClient(
+            WH_KEYTYPE_NVM, WH_AM26XX_HSMRT_CLIENT_ID, (whKeyId)(0xD0u + i));
+        meta.access = WH_NVM_ACCESS_NONE;
+        meta.flags  = WH_NVM_FLAGS_NONMODIFIABLE | WH_NVM_FLAGS_NONDESTROYABLE;
+        meta.len    = sizeof(data);
+        memcpy(meta.label, "legacy-cert", 11);
+        if (wh_Nvm_AddObjectWithReclaim(g_nvm, &meta, (whNvmSize)sizeof(data),
+                                        data) != WH_ERROR_OK) {
+            return -1;
+        }
+    }
+    return 0;
+}
+#endif
+
 /* The chain starts empty at every HSM boot, layer 0 is measured by DICE_L0 */
 static void _DiceInit(void)
 {
@@ -407,6 +489,10 @@ static void _DiceInit(void)
     plat.rstStatus = _DiceRstStatus;
     plat.rstClear  = _DiceRstClear;
     plat.dbgState  = _DiceDbgState;
+#ifdef WH_AM26XX_DICE_TIMING
+    _DiceTimeInit();
+    plat.timeUs    = _DiceTimeUs;
+#endif
     plat.stage     = g_diceStage;
     wh_Am26xx_DiceInit(&plat);
 }
@@ -492,6 +578,65 @@ static int _NvmInit(void)
     g_nvmCfg->config  = g_nvmFlashCfg;
 
     return wh_Nvm_Init(g_nvm, g_nvmCfg);
+}
+
+/* Called before every wolfHSM request is served (cheap check: one register read
+ * and compare). R11c root cause: the key load at HSM start reads the blob store
+ * through the OSPI DAC window while OSPI0 DEV_INSTR_RD_CONFIG (offset 0x04) still
+ * holds the value left by the earlier boot stage, 0x08000003 (opcode 0x03 with 8
+ * dummy clocks); the flash then returns its data one byte late and both blob store
+ * copies fail their check. After the R5F has configured the flash (opcode 0x03, no
+ * dummy: 0x00000003) the same read is right. While no store was loaded, the load is
+ * therefore tried again on the first request and whenever DEV_INSTR_RD_CONFIG has
+ * changed. It is refused once a client changed the NVM (import assumes an empty
+ * NVM, see wh_Am26xx_KeyLoadRetryAllowed). After a successful late load the legacy
+ * certificate objects of a P4 keyring are removed. */
+void wh_Am26xx_HsmrtFirstRequest(void)
+{
+    static uint32_t lastCfg = 0xFFFFFFFFu;
+    static int      first   = 1;
+    static int      gaveUp  = 0;
+    uint32_t        st, sq, ld, fl, cfg;
+
+    if (gaveUp != 0) {
+        return;
+    }
+    cfg = *(volatile uint32_t*)0x53808004u; /* OSPI0 DEV_INSTR_RD_CONFIG */
+    if ((first == 0) && (cfg == lastCfg)) {
+        return; /* cheap path: one register read and compare */
+    }
+    {
+        uint32_t gen, exp, ks;
+        wh_Am26xx_KeyLoadGetStatus(&st, &sq, &ld, &fl);
+        wh_Am26xx_KeyringGetStatus(&gen, &exp, &ks);
+        if (wh_Am26xx_KeyLoadRetryAllowed(st, gen) == 0) {
+            gaveUp = 1; /* loaded already, or a client changed the NVM */
+            return;
+        }
+    }
+    if (first != 0) {
+        first   = 0;
+        lastCfg = cfg; /* the HSM start load saw this configuration (or none yet) */
+        /* the very first request: always try again */
+    }
+    lastCfg = cfg;
+#ifdef WH_AM26XX_DICE_TIMING
+    {
+        extern uint32_t wh_am26xx_dice_kl_cycles;
+        uint32_t t0 = _DiceTimeUs();
+
+        (void)wh_Am26xx_KeyLoadFromFlash(&g_server[0]);
+        wh_am26xx_dice_kl_cycles += _DiceTimeUs() - t0;
+    }
+#else
+    (void)wh_Am26xx_KeyLoadFromFlash(&g_server[0]);
+#endif
+#ifdef WH_AM26XX_DICE
+    wh_Am26xx_KeyLoadGetStatus(&st, &sq, &ld, &fl);
+    if (st == WH_AM26XX_KEYLOAD_DONE) {
+        _DiceLegacyCleanup();
+    }
+#endif
 }
 
 int32_t HsmServer_wolfHsmInit(void)

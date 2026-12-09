@@ -99,6 +99,24 @@ static uint32_t         g_dbgBits;
 static uint32_t         g_rstSeen;
 static whAm26xxDicePlat g_plat;
 
+#ifdef WH_AM26XX_DICE_TIMING
+static uint32_t g_tm[WH_AM26XX_DICE_TM_N];
+uint32_t wh_am26xx_dice_kl_cycles; /* cycles of the late key load at the first request */
+#define DTM(i) do { if (g_plat.timeUs != NULL) { g_tm[i] = g_plat.timeUs(); } } while (0)
+void wh_Am26xx_DiceTiming(uint32_t out[1 + WH_AM26XX_DICE_TM_N])
+{
+    uint32_t i;
+
+    out[0] = (g_plat.timeUs != NULL) ? g_plat.timeUs() : 0;
+    for (i = 0; i < WH_AM26XX_DICE_TM_N; i++) {
+        out[1 + i] = g_tm[i];
+    }
+    out[WH_AM26XX_DICE_TM_N] = wh_am26xx_dice_kl_cycles; /* last slot (unused by DICE stages) */
+}
+#else
+#define DTM(i) do { } while (0)
+#endif
+
 /* ------------------------------------------------------------------------ */
 
 static void _Zero(void* p, size_t n)
@@ -830,6 +848,7 @@ static int _AliasCert(WC_RNG* rng, int devId)
 #endif
     /* DiceTcbInfo flags: debug (bit 3) when debug was open at SEAL */
     t[ALIAS_OFF_FLAGS] = g_dbg ? 0x10u : 0x00u;
+    DTM(7);
 
     /* Sign only when needed: the stored alias cert (R5F-written storage, read
      * through the DAC window, fixed offsets and bounds only) is reused when
@@ -854,11 +873,14 @@ static int _AliasCert(WC_RNG* rng, int devId)
                 memcpy(b, sc, hd.aliasLen);
                 g_aliasLen = hd.aliasLen;
                 g_aliasNew = 0;
+                DTM(8);
+                DTM(9);
                 return 0;
             }
         }
     }
 
+    DTM(8);
     if (_Sha(t, ALIAS_TBS_LEN, h) != 0) {
         return -1;
     }
@@ -876,6 +898,7 @@ static int _AliasCert(WC_RNG* rng, int devId)
     if ((ret != 0) || (derLen > 72u)) {
         return -1;
     }
+    DTM(9);
     n = 4u + ALIAS_TBS_LEN;
     memcpy(b + n, g_aliasSigAlg, sizeof(g_aliasSigAlg));
     n += (uint32_t)sizeof(g_aliasSigAlg);
@@ -1012,6 +1035,10 @@ void wh_Am26xx_DiceInit(const whAm26xxDicePlat* plat)
     }
     g_hsmVer = (plat->hsmVersion != NULL) ? plat->hsmVersion() : 0;
     g_plat   = *plat;
+#ifdef WH_AM26XX_DICE_TIMING
+    memset(g_tm, 0, sizeof(g_tm));
+    DTM(0);
+#endif
     g_state  = WH_AM26XX_DICE_STATE_IDLE;
     g_inited = 1;
 }
@@ -1099,10 +1126,12 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t callerCore,
         if (g_state != WH_AM26XX_DICE_STATE_IDLE) {
             return WH_AM26XX_SVC_ERR_STATE;
         }
+        DTM(1);
         if (_L0(in, inLen, rng, devId) != 0) {
             _Fail();
             return WH_AM26XX_SVC_ERR_FAILED;
         }
+        DTM(2);
         g_state = WH_AM26XX_DICE_STATE_L0;
         return WH_AM26XX_SVC_ERR_NONE;
 
@@ -1119,7 +1148,9 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t callerCore,
             return WH_AM26XX_SVC_ERR_STATE;
         }
         memcpy(&ex, in, sizeof(ex));
+        DTM(3);
         r = _Extend(&ex);
+        DTM(4);
         if (r == -2) {
             return WH_AM26XX_SVC_ERR_INVALID_ARGS; /* nothing consumed */
         }
@@ -1146,10 +1177,12 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t callerCore,
          * fatal (DICE-P6-SPEC.md D2) */
         g_dbgBits = (g_plat.dbgState != NULL) ? g_plat.dbgState() : 0;
         g_dbg     = ((g_dbgBits & WH_AM26XX_DICE_DBG_OPEN) != 0) ? 1u : 0u;
+        DTM(5);
         if (_Seal(rng, devId) != 0) {
             _Fail();
             return WH_AM26XX_SVC_ERR_FAILED;
         }
+        DTM(6);
         (void)_AliasCert(rng, devId);
         _Zero(g_did, sizeof(g_did)); /* DeviceID private key: SEAL is its end */
         /* From here on any R5SS0 reset locks the IAK: forget the resets that
@@ -1158,7 +1191,9 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t callerCore,
         if (g_plat.rstClear != NULL) {
             g_plat.rstClear(WH_AM26XX_DICE_RST_CLEAR_ALL);
         }
-        g_locked = 0;
+        DTM(10);
+        /* g_locked is not cleared: a lock set before SEAL (debug opened while
+         * the chain was being built) holds until the HSM resets */
         g_state  = WH_AM26XX_DICE_STATE_SEALED;
         return WH_AM26XX_SVC_ERR_NONE;
 

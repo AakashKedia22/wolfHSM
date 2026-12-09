@@ -53,4 +53,13 @@ int wh_Am26xx_KeyLoadFromFlash(whServerContext* server);
 void wh_Am26xx_KeyLoadGetStatus(uint32_t* state, uint32_t* seq,
                                 uint32_t* loaded, uint32_t* failed);
 
+/* Policy of the late retry of the key load (the import assumes an empty NVM):
+ * allowed only while nothing was loaded and no client added or destroyed an NVM
+ * object since boot (keyring generation counter == 0). */
+static inline int wh_Am26xx_KeyLoadRetryAllowed(uint32_t loadState,
+                                                uint32_t nvmGeneration)
+{
+    return (loadState != WH_AM26XX_KEYLOAD_DONE) && (nvmGeneration == 0u);
+}
+
 #endif /* !PORT_TI_AM26XX_TIFS_WH_AM26XX_KEYLOAD_H_ */

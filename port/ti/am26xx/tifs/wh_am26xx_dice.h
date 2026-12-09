@@ -138,6 +138,10 @@ typedef struct {
     void (*rstClear)(uint32_t bits);
     /* Debug state at SEAL: non-zero when debug is open. Optional. */
     uint32_t (*dbgState)(void);
+#ifdef WH_AM26XX_DICE_TIMING
+    /* TIMING builds only: free-running microsecond clock of the HSM */
+    uint32_t (*timeUs)(void);
+#endif
     /* RAM for the alias cert: WH_AM26XX_DICE_ALIAS_MAX bytes (public data, may
      * be extension RAM) */
     uint8_t* stage;
@@ -153,6 +157,16 @@ int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t callerCore,
                              uint32_t subSvcId, const uint8_t* in,
                              uint32_t inLen, uint8_t* out, uint32_t outCap,
                              uint32_t* outLen);
+
+#ifdef WH_AM26XX_DICE_TIMING
+/* TIMING builds only (T1): stage timestamps of the HSM clock (timeUs hook) of
+ * this boot; out[0] = now, out[1..] = events: 0 init, 1 L0 start, 2 L0 end,
+ * 3 EXTEND start, 4 EXTEND end, 5 SEAL start, 6 IAK derived, 7 alias TBS built,
+ * 8 storage read and compared (or no storage), 9 alias signed (= 8 when
+ * reused), 10 SEAL end (DeviceID key zeroized, latch cleared). 0 = not reached. */
+#define WH_AM26XX_DICE_TM_N 12u
+void wh_Am26xx_DiceTiming(uint32_t out[1 + WH_AM26XX_DICE_TM_N]);
+#endif
 
 /* Lock the IAK until the next HSM reset (called when debug is opened at
  * runtime). Safe in any state. */

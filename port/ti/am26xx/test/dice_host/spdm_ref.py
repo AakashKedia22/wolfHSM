@@ -149,7 +149,8 @@ def case(name, binary, out, app, accepted, expect_rc, expect_code, **kw):
                               replay=kw.get("replay"), tamper_meas=kw.get("tamper_meas", False),
                               tamper_challenge=kw.get("tamper_challenge", False),
                               tamper_chain=kw.get("tamper_chain", False), timeout=10.0, boot_wait=10.0,
-                              log=os.path.join(d, "link.log"), hook=None, hook_after=None, stats=True)
+                              log=os.path.join(d, "link.log"), hook=None, hook_after=None, stats=True,
+                              dump=os.path.join(d, "exchange.json"))
     a.link_factory = lambda logf: PipeLink(cmd, logf)
     rc = A.run(a, lambda s: logs.append(s))
     text = "\n".join(logs)

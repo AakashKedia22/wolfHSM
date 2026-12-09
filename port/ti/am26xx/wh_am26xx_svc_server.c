@@ -434,6 +434,8 @@ static int32_t _SvcKeyring(whServerContext* server, uint32_t subSvcId,
 #ifdef WH_AM26XX_DICE
 #ifdef WH_AM26XX_DICE_PROBE
 int32_t wh_Am26xx_DiceProbe(uint32_t op, uint32_t val, uint32_t* o);
+int32_t wh_Am26xx_DiceProbeLegacy(void);
+int32_t wh_Am26xx_DiceProbeKeyload(uint32_t* o);
 #endif
 static int32_t _SvcDice(whServerContext* server, uint32_t subSvcId,
                         const uint8_t* in, uint32_t inLen, uint8_t* out,
@@ -442,7 +444,32 @@ static int32_t _SvcDice(whServerContext* server, uint32_t subSvcId,
     if ((server == NULL) || (server->crypto == NULL)) {
         return WH_AM26XX_SVC_ERR_FAILED;
     }
+#ifdef WH_AM26XX_DICE_TIMING
+    if (subSvcId == 0x0Du) { /* T1 timing: HSM clock and stage stamps */
+        uint32_t t[1 + WH_AM26XX_DICE_TM_N];
+
+        if (outCap < sizeof(t)) {
+            return WH_AM26XX_SVC_ERR_INVALID_ARGS;
+        }
+        wh_Am26xx_DiceTiming(t);
+        memcpy(out, t, sizeof(t));
+        *outLen = (uint32_t)sizeof(t);
+        return WH_AM26XX_SVC_ERR_NONE;
+    }
+#endif
 #ifdef WH_AM26XX_DICE_PROBE
+    if (subSvcId == 0x10u) { /* key load status + DAC view of the blob store */
+        if (outCap < 176u) {
+            return WH_AM26XX_SVC_ERR_INVALID_ARGS;
+        }
+        (void)wh_Am26xx_DiceProbeKeyload((uint32_t*)(void*)out);
+        *outLen = 176u;
+        return WH_AM26XX_SVC_ERR_NONE;
+    }
+    if (subSvcId == 0x0Eu) { /* create P4-style cert objects (migration test) */
+        return (wh_Am26xx_DiceProbeLegacy() == 0) ? WH_AM26XX_SVC_ERR_NONE
+                                                  : WH_AM26XX_SVC_ERR_FAILED;
+    }
     if (subSvcId == 0x0Fu) { /* step 0 probe, test builds only */
         uint32_t a[2];
 
