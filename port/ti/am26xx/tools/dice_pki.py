@@ -284,7 +284,7 @@ def load_accepted(path):
         return None
     j = json.load(open(path))
     return {k: [h.lower() for h in j.get(k, [])]
-            for k in ("hsm-firmware", "wolfboot", "boot-image")}
+            for k in ("hsm-firmware", "wolfboot", "boot-image")}  # P6 uses boot-image only
 
 
 def accepted_apps(accepted):

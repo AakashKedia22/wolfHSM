@@ -30,6 +30,17 @@ OBJS := $(patsubst %.c,$(BUILD)/wc/%.o,$(notdir $(WC_SRC))) \
         $(BUILD)/cstore_fmt.o $(BUILD)/blobstore_fmt.o
 vpath %.c $(WOLFSSL_DIR)/wolfcrypt/src $(WOLFCOSE_DIR)/src $(HERE)
 
+# spdm_ref.py: the R5F responder (spdm_glue.c + libspdm) on the host against the
+# P6 verifier. Needs LIBSPDM_DIR (DMTF libspdm 3.8.3) and WOLFBOOT_DIR:
+#   make spdm_ref LIBSPDM_DIR=<libspdm> PYTHON=<python with cryptography, cbor2>
+LIBSPDM_DIR ?= $(abspath $(WOLFHSM_DIR)/../libspdm)
+SPDMHOST := $(WOLFBOOT_DIR)/test-app/ti_am263px_dice/spdm/host
+.PHONY: spdm_ref
+spdm_ref: $(BUILD)/test_dice
+	$(MAKE) -C $(SPDMHOST) rsp LIBSPDM_DIR=$(LIBSPDM_DIR) BUILD=$(BUILD)/spdm_rsp DICEHOST_BUILD=$(BUILD) WOLFSSL_DIR=$(WOLFSSL_DIR)
+	$(MAKE) -C $(SPDMHOST) rsp LIBSPDM_DIR=$(LIBSPDM_DIR) BUILD=$(BUILD)/spdm_rsp_forge DICEHOST_BUILD=$(BUILD) WOLFSSL_DIR=$(WOLFSSL_DIR) RSP_EXTRA=-DSPDM_TEST_FORGE_BLOCK
+	$(PYTHON) $(HERE)/spdm_ref.py $(BUILD)/spdm_rsp/spdm_rsp_host $(BUILD)/spdm_rsp_forge/spdm_rsp_host $(OUT)/spdm_ref
+
 .PHONY: run clean
 OUT ?= $(BUILD)/out
 PYTHON ?= python3

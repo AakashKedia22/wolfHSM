@@ -727,83 +727,91 @@ missing or failing `hsmMeasure` leaves the chain failed.
 `cbor2`) and checks the component order (`hsm-firmware`, `wolfboot`,
 `boot-image`); `--expect-hsm-hash` pins H_HSM.
 
-### Device identity certificates (P4)
+### Generic services, SPDM on the R5F (P6)
 
-On top of the token the HSM holds a device identity certificate chain, so a
-server needs no per-device enrollment after a wolfBoot or app update. Design
-and the deviations are in the wolfBoot AM263Px `DICE-P4-SPEC.md`.
+P6 (DICE-P6-SPEC.md in the wolfBoot AM263Px work folder) makes the DICE service a
+generic one: it holds the keys, builds the alias certificate and signs under policy,
+and speaks no protocol. The SPDM 1.2 responder, the transport and the certificate
+storage live in the R5F app (wolfBoot `test-app/ti_am263px_dice/`, libspdm). The P5
+responder (sub-op 10), the P4 PROVISION (9) and the certificate NVM objects
+0xD0..0xD2 are gone; objects of a P4 keyring are destroyed once at HSM boot.
+
+Derivation (changed against the text above, `WH_AM26XX_DICE_BOOT_AS_ROM=1`):
 
 ```
-test root CA (host, TEST ONLY)
-  +- DeviceID cert (CA:TRUE pathlen 0, DiceTcbInfo fwid H_HSM), issued once per chip and per HSM firmware
-       +- alias cert (CA:FALSE, DiceTcbInfo fwids H_L0 and boot image), built and signed by the HSM at SEAL
-            key = the IAK, signs the token
+UDS     KEK-mode KDF, device key purpose 0x04 (unchanged)
+CDI_0   HKDF(UDS, salt H_L0, "WOLFBOOT-CDI-0")        H_L0 = SHA-256(wolfBoot || SBL rev || H_HSM)
+DeviceID  HKDF(CDI_0, ...) -> P-256 key, from CDI_0 (was HKDF(UDS, H_HSM)): bound to the UDS,
+          wolfBoot, the SBL revision and the HSM firmware
+CDI_1   HKDF(CDI_0, app hash)  ->  IAK (unchanged)
 ```
 
-- DeviceID key: at L0, `HKDF(UDS, salt H_HSM, "WOLFBOOT-DEVICEID")`, then
-  `HKDF(seed, "WOLFBOOT-DEVICEID", "WOLFBOOT-DEVICEID-KEY")`, reduced into
-  [1, n-1], public key on the PKA. The private key lives in `.bss` until SEAL
-  and then is zeroized. The only thing it signs is the alias TBS built at SEAL.
-- Alias cert: fixed 477 byte TBS template (`tools/gen_alias_template.py`), only
-  the serial, UEID, IAK public key, key id and two fwids are filled in. It is
-  signed and stored as NVM object `0xD2` only when the stored one has another
-  TBS (a firmware change); a plain reboot writes nothing.
-- NVM objects (client ids): `0xD0` root cert, `0xD1` DeviceID cert, `0xD2` alias
-  cert. Flags `NONMODIFIABLE | NONDESTROYABLE`: clients read them with
-  `wh_Client_NvmRead`, add/destroy returns `WH_ERROR_ACCESS`. The HSM writes
-  them with the unchecked NVM add (platform hook `nvmWrite` in
-  `wh_am26xx_hsmrt.c`), so the keyring export (and the app's persist when
-  dirty) carries them like any NVM object.
-- New sub-services: `DEVID_PUBKEY` 7 (after L0), `CERT_ALIAS` 8 (SEALED,
-  `{offset, len}`), `PROVISION` 9 (SEALED, chunks of root then DeviceID cert).
-  STATUS gains `devCertMatch`, `certsStored`, `aliasCertLen`.
-- PROVISION checks on the HSM before it stores anything (minimal DER walk,
-  ECDSA verify on the PKA): both certs parse, the root is self-signed, the
-  DeviceID cert is signed by that root and names it as issuer, and its public key
-  is this HSM's DeviceID key. Refused with distinct codes (6 exists, 7 parse, 8
-  signature, 9 key). Write once; after an HSM firmware change
-  (`devCertMatch` 0) a new DeviceID cert under the same root replaces the stale one.
-- Host tools: `tools/dice_pki.py` (`init-root`, `issue-devid` with proof of
-  possession and the H_HSM reference check, `verify` with the full chain and
-  `openssl verify`), `tools/dice_pki_test.py` (every verify failure has its own
-  reason), `tools/dice_leakscan.py` (also checks the DeviceID key).
-- Host test `test/dice_host` (`make ... run`): derivation, template (parsed and
-  verified with wolfCrypt, then Python `dice_pki.py verify` + openssl),
-  write-once, re-certification, storage failure.
+The boot firmware (HSM + wolfBoot) is treated as locked ROM: it is bound into the keys
+but not reported. The alias certificate carries one FWID (the app hash) and the
+DiceTcbInfo flags; MEAS returns the app hash; the COSE token has the boot-image
+component only. A modified wolfBoot or HSM changes CDI_0, so the DeviceID key no longer
+matches the factory DeviceID certificate and the chain fails. With
+`WH_DICE_BOOT_AS_ROM=0` the P5 reporting (boot hashes in the cert, MEAS and token)
+returns.
 
-HSM footprint of P4 (HW crypto, SHE test image): +4176 bytes of code and
-read-only data (free 8560 -> 4384), +128 bytes `.bss` (free 1592), +1.5 KB
-extension RAM.
+| Sub-service | Args | Out | Policy |
+|---|---|---|---|
+| STATUS `0` | none | state, layers, flags (LOCKED 2, DEBUG 4, BOOT_AS_ROM 8), l0Addr/len, aliasCertLen, aliasCertNew, aliasSigns, rstAtSeal, rstRaw, dbgBits | any |
+| L0 `1`, EXTEND `2`, SEAL `3` | as before | none | R5F0_0 only, state order |
+| PUBKEY `4`, DEVID_PUBKEY `7`, READ `6` | as before | public data | any core |
+| TOKEN `5` | challenge 32/48/64 | tokenLen | SEALED, not LOCKED, R5F0_0 |
+| CERT_ALIAS `8` | offset, len | slice of the alias cert | SEALED, any core |
+| MEAS `11` | none | flags, appVersion, appHash (+ boot hashes with BOOT_AS_ROM=0) | SEALED, any core |
+| LSIGN `12` | label id, hash[32] | r\|\|s (64) | SEALED, not LOCKED, R5F0_0, id in the table |
 
-### SPDM measurement attestation (P5)
+Errors: 5 STATE, 2 INVALID_ARGS, 3 FAILED, 1 UNSUPPORTED, `10 LOCKED`, `11 CORE`
+(6..9 were the P4 PROVISION codes and are not reused).
 
-The HSM is an SPDM 1.2 responder (DSP0274 message formats, ECDSA P-256 /
-SHA-256, DMTF measurements, no libspdm). Design and deviations are in the
-wolfBoot AM263Px `DICE-P5-SPEC.md`. The app only forwards raw bytes.
+LSIGN labels (the HSM builds the label block, the caller only names the id; signed data
+is SHA-256(label block || hash), there is no raw signing of the IAK anywhere):
+1 = SPDM 1.2 `responder-challenge_auth signing`, 2 = `responder-measurements signing`
+(100 byte block: `dmtf-spdm-v1.2.*` x4, zero pad, context string).
 
-- Sub-service `SPDM` 10 (SEALED only): `{offset, reqLen, req[]}` in, `{u32 total,
-  response chunk}` out; `reqLen == 0` fetches the next chunk of the response of
-  the last request. Requests over 128 bytes get an SPDM ERROR (RequestTooLarge).
-- Messages: GET_VERSION/VERSION (1.2 only), GET_CAPABILITIES (CHAL_CAP, MEAS_CAP
-  10b, no CERT_CAP: the chain comes through the P4 path), NEGOTIATE_ALGORITHMS
-  (P-256, SHA-256, DMTF), CHALLENGE (slot 0, CertChainHash over root || DeviceID
-  || alias in SPDM chain format, summary hash of blocks 1-3 or 1-4),
-  GET_MEASUREMENTS (count, all, one index, signed or not). Everything else, or
-  out of order, gives an ERROR with the DSP0274 code.
-- Blocks: 1 H_HSM, 2 H_L0, 3 app hash (mutable firmware digests), 4 SBL
-  software revision (8 byte raw secure version number, type 0x87), all from the
-  HSM's own records.
-- Transcripts A (VCA) and L (GET_MEASUREMENTS pairs) are running SHA-256 states
-  in `.bss`; M1 is A || CHALLENGE || CHALLENGE_AUTH. The alias key signs only
-  `SHA-256(combined_spdm_prefix || SHA-256(transcript))` (`_SSign`) or the
-  token's COSE Sig_structure hash (`_BuildToken`); both go through `_IakSign`.
-- Host: `tools/spdm_attest.py` (identity through the P4 chain check, VCA,
-  CHALLENGE, GET_MEASUREMENTS, all cross-checks, `--replay`, `--tamper-*`);
-  `test/dice_host` has the byte-exact and ERROR path checks and `spdm_ref.py`,
-  an independent Python recomputation of transcripts, prefix and signatures.
-- App (wolfBoot `test-app/ti_am263px_dice`): after `DICE:RESULT` it prints
-  `SPDM:READY` and answers `SPDM> <hex>` lines with `SPDM< <hex>` (or
-  `SPDM! <reason>`).
+Alias certificate and the certificate chain storage. At SEAL the HSM builds the
+expected alias TBS from the fixed template (`tools/gen_alias_template.py`: IAK public
+key, UEID in the issuer, AKI from the DeviceID key, FWID, flags). It reads the newest
+valid record of the certificate chain storage in OSPI (0xFD0000, two 4 KB sectors A/B,
+format `wh_am26xx_cstore_fmt.h`, written only by the R5F) through the DAC window; when
+the stored alias cert has a byte-identical TBS it is reused and nothing is signed
+(`aliasCertNew=0`), otherwise the HSM signs a new one with the DeviceID key
+(`aliasCertNew=1`, the R5F then updates the storage). The stored signature is not
+verified by default (`WH_DICE_ALIAS_VERIFY=yes` adds it; measured on the PKA: sign
+2.5 ms, verify 2.8 ms net of the IPC). The HSM never writes flash; the DeviceID private
+key is zeroized at SEAL.
+
+IAK lock. The HSM-owned register `HSM_SOC_CTRL.HSM_R5SS0_RST_INTAGG_STATUS_RAW`
+latches R5SS0 resets: POR (bit 0), CORE0 (1), CORE0_VIM (3) (and core 1 bits 2, 4).
+On the board the bits read set after the boot itself, are write-1-to-clear in the RAW
+register (the STATUS register ignores writes), and read 0 in the app after SEAL cleared
+them. LSIGN and TOKEN read the latch first; any of bits 0, 1, 3 zeroizes the IAK and
+returns `ERR_LOCKED` until the next HSM reset. The runtime debug request
+(`HSM_MSG_OPEN_DBG_FIREWALLS`) locks in the HSMRt (local copy of `hsm_srv_debug.c` in
+`wolfhsm-tifs-am263px`). Debug open at boot (`SecMgr` state: closed device reads 0x08,
+`DBG_PUBLIC_ENABLE` boot reads 0x20) sets the DiceTcbInfo `flags.debug` bit and the
+MEAS flag; the device still boots and a verifier rejects it.
+
+Core binding. The mailbox core id (`wh_Am26xx_ServerCallerCore()`) is passed to the
+handler, never taken from the payload. Only R5F0_0 has a wolfHSM channel on this
+device; the handler checks it as well.
+
+Host tests: `make -C port/ti/am26xx/test/dice_host ... run` (277 checks: derivation
+against wolfBoot `dice.c`, DeviceID from CDI_0, alias certificate, sign-only-when-needed
+with the storage format, LSIGN labels and the sweep for raw signing, MEAS, lock, core
+binding, state machine; also built with `-DWH_AM26XX_DICE_BOOT_AS_ROM=0` and
+`-DWH_AM26XX_DICE_ALIAS_VERIFY`) and `make spdm_ref` (the R5F responder code on the
+host against `tools/spdm_attest.py`). `tools/spdm_attest.py` takes the chain from SPDM
+GET_CERTIFICATE and enforces the verifier rules (root byte compare, chain, signatures,
+block 1 against the alias FWID, flags.debug, accepted app hashes). `tools/dice_pki.py`
+issues the DeviceID certificate (the bench stand-in for the TI factory CA, with a
+certificate database keyed by UEID).
+
+HSM footprint (link map): code/data region free 1008 -> 5584 bytes, `.bss` free
+1336 -> 1592 bytes, extension RAM for the alias cert 2304 -> 640 bytes.
 
 ## Running and tests
 

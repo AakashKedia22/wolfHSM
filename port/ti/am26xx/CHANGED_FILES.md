@@ -26,6 +26,7 @@ makefile builds them over the unmodified TIFS tree.
 | `source/modules/hsmserver/tifs/hsse/soc/am263px/hsm_defines.h` | changed | `NUM_HSM_ISR` 26 with the service. |
 | `source/modules/hsmserver/tifs/hsse/soc/am263px/hsm_defines.c` | changed | Service ID and handler at index 25. |
 | `source/modules/dkek/dkek.c` | changed | Refuses DKEK labels starting with `0xA5`. |
+| `source/modules/hsmserver/hsm_srv_debug.c` | changed (P6) | The debug-firewall open handler calls `wh_Am26xx_DiceLock()` first (with `WH_AM26XX_DICE`), so the DICE attestation key is locked until the next HSM reset. |
 | `source/modules/firewall/soc/am263px/secure_asset_exclusion_list.h` | changed | List size 4 with the extension RAM. |
 | `source/modules/firewall/soc/am263px/secure_asset_exclusion_list.c` | changed | Extension RAM (`HSM_WOLFHSM_EXT_RAM_BASE/SIZE`) added to the exclusion list. |
 | `tools/boot/signing/mcu_rom_image_gen.py` | changed | Accepts OpenSSL 1.1.1, 3.x and 4.x (used by the HSMRt build). |

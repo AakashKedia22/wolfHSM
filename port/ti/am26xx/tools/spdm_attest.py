@@ -370,7 +370,9 @@ def run(a, log):
     link = None
     ses = None
     try:
-        if a.boot_sbl:
+        if getattr(a, "link_factory", None):
+            link = a.link_factory(logf)
+        elif a.boot_sbl:
             link = L.boot_board(a.boot_sbl, a.port, logf, log, a.sdk)
         else:
             link = L.Link(a.port, logf)
@@ -469,6 +471,11 @@ def run(a, log):
             raise Abort("DONE", "")
         json.dump(sorted(hist | {n.hex() for n in seen}), open(a.history, "w"))
         log("   block 1 type 0x%02x %s" % (blocks[0]["type"], v1.hex()))
+        if a.stats:
+            # device side counters (R10): HSM IPC calls and hash calls
+            link.send_line("SPDM:STATS")
+            m = link.expect(r"SPDM:STATS .*", 5)
+            log("   device " + (m.group(0) if m else "SPDM:STATS: no answer"))
         if a.hook_after is not None:
             a.hook_after(ses)
     except Abort as e:
@@ -498,7 +505,7 @@ def run(a, log):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", required=True, help="trusted test root (DER/PEM)")
-    ap.add_argument("--accepted", help="accepted.json (boot-image list)")
+    ap.add_argument("--accepted", help="accepted.json ({\"boot-image\": [app hash hex, ...]})")
     ap.add_argument("--port", default=L.PORT)
     ap.add_argument("--boot-sbl", help="wolfBoot .hs.tiimage: reset and send it")
     ap.add_argument("--sdk", default=L.SDK)
@@ -508,6 +515,7 @@ def main():
     ap.add_argument("--tamper-meas", action="store_true")
     ap.add_argument("--tamper-challenge", action="store_true")
     ap.add_argument("--tamper-chain", action="store_true")
+    ap.add_argument("--stats", action="store_true", help="ask the app for its HSM call counters at the end")
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--boot-wait", type=float, default=90.0)
     ap.add_argument("--log")
