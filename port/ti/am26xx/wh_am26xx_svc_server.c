@@ -52,6 +52,7 @@
 #include "wolfhsm/wh_message_customcb.h"
 
 #include "port/ti/am26xx/wh_am26xx_svc.h"
+#include "port/ti/am26xx/wh_am26xx.h"
 #include "wh_am26xx_devkey.h"
 #include "wh_am26xx_keyload.h"
 #include "wh_am26xx_keyring.h"
@@ -431,6 +432,9 @@ static int32_t _SvcKeyring(whServerContext* server, uint32_t subSvcId,
 }
 
 #ifdef WH_AM26XX_DICE
+#ifdef WH_AM26XX_DICE_PROBE
+int32_t wh_Am26xx_DiceProbe(uint32_t op, uint32_t val, uint32_t* o);
+#endif
 static int32_t _SvcDice(whServerContext* server, uint32_t subSvcId,
                         const uint8_t* in, uint32_t inLen, uint8_t* out,
                         uint32_t outCap, uint32_t* outLen)
@@ -438,8 +442,23 @@ static int32_t _SvcDice(whServerContext* server, uint32_t subSvcId,
     if ((server == NULL) || (server->crypto == NULL)) {
         return WH_AM26XX_SVC_ERR_FAILED;
     }
-    return wh_Am26xx_DiceHandle(server->crypto->rng, server->devId, subSvcId,
-                                in, inLen, out, outCap, outLen);
+#ifdef WH_AM26XX_DICE_PROBE
+    if (subSvcId == 0x0Fu) { /* step 0 probe, test builds only */
+        uint32_t a[2];
+
+        if ((inLen != 8u) || (outCap < 16u)) {
+            return WH_AM26XX_SVC_ERR_INVALID_ARGS;
+        }
+        memcpy(a, in, 8);
+        (void)wh_Am26xx_DiceProbe(a[0], a[1], (uint32_t*)(void*)out);
+        *outLen = 16u;
+        return WH_AM26XX_SVC_ERR_NONE;
+    }
+#endif
+    /* the core id is the one of the hardware mailbox of this request */
+    return wh_Am26xx_DiceHandle(server->crypto->rng, server->devId,
+                                wh_Am26xx_ServerCallerCore(), subSvcId, in,
+                                inLen, out, outCap, outLen);
 }
 #endif
 

@@ -518,98 +518,30 @@ int wh_Am26xx_DiceGetAliasCert(whClientContext* c, uint8_t* buf, uint32_t cap,
     return WH_ERROR_OK;
 }
 
-int wh_Am26xx_DiceProvision(whClientContext* c, const uint8_t* root,
-                            uint32_t rootLen, const uint8_t* dev,
-                            uint32_t devLen, int32_t* out_errCode)
-{
-    whAm26xxSvcDiceProvision a;
-    uint32_t                 part;
-    int                      ret = WH_ERROR_OK;
-
-    if ((root == NULL) || (dev == NULL) || (out_errCode == NULL) ||
-        (rootLen == 0) || (devLen == 0) ||
-        (rootLen > WH_AM26XX_DICE_CERT_MAX) ||
-        (devLen > WH_AM26XX_DICE_CERT_MAX)) {
-        return WH_ERROR_BADARGS;
-    }
-    *out_errCode = WH_AM26XX_SVC_ERR_NONE;
-    for (part = 0; part < 2; part++) {
-        const uint8_t* p     = (part == 0) ? root : dev;
-        uint32_t       total = (part == 0) ? rootLen : devLen;
-        uint32_t       off   = 0;
-
-        while (off < total) {
-            uint32_t n = total - off;
-
-            if (n > WH_AM26XX_DICE_PROV_CHUNK) {
-                n = WH_AM26XX_DICE_PROV_CHUNK;
-            }
-            memset(&a, 0, sizeof(a));
-            a.part   = part;
-            a.offset = off;
-            a.total  = total;
-            a.len    = n;
-            memcpy(a.data, p + off, n);
-            ret = _SvcRequestFixed(c, WH_AM26XX_SVC_DICE,
-                                   WH_AM26XX_SVC_DICE_PROVISION, &a,
-                                   (uint32_t)sizeof(a), NULL, 0, out_errCode);
-            if ((ret != WH_ERROR_OK) ||
-                (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
-                return ret;
-            }
-            off += n;
-        }
-    }
-    return ret;
-}
-
-int wh_Am26xx_DiceSpdm(whClientContext* c, const uint8_t* req, uint32_t reqLen,
-                       uint8_t* rsp, uint32_t cap, uint32_t* rspLen,
+int wh_Am26xx_DiceMeas(whClientContext* c, whAm26xxSvcDiceMeas* m,
                        int32_t* out_errCode)
 {
-    whAm26xxSvcDiceSpdm a;
-    uint8_t             o[WH_AM26XX_SVC_DATA_MAX];
-    uint32_t            ol = 0, total = 0, got = 0;
-    int                 ret;
-
-    if ((req == NULL) || (rsp == NULL) || (rspLen == NULL) ||
-        (out_errCode == NULL) || (reqLen == 0) ||
-        (reqLen > sizeof(a.req))) {
+    if ((m == NULL) || (out_errCode == NULL)) {
         return WH_ERROR_BADARGS;
     }
-    *rspLen = 0;
-    memset(&a, 0, sizeof(a));
-    a.reqLen = reqLen;
-    memcpy(a.req, req, reqLen);
-    for (;;) {
-        ret = wh_Am26xx_SvcRequest(c, WH_AM26XX_SVC_DICE,
-                                   WH_AM26XX_SVC_DICE_SPDM, &a,
-                                   8u + a.reqLen, o, sizeof(o), &ol,
-                                   out_errCode);
-        if ((ret != WH_ERROR_OK) || (*out_errCode != WH_AM26XX_SVC_ERR_NONE)) {
-            return ret;
-        }
-        if (ol < 4u) {
-            return WH_ERROR_ABORTED;
-        }
-        total = (uint32_t)o[0] | ((uint32_t)o[1] << 8) |
-                ((uint32_t)o[2] << 16) | ((uint32_t)o[3] << 24);
-        if ((total == 0) || (total > cap) || (ol - 4u > total - got)) {
-            return WH_ERROR_BUFFER_SIZE;
-        }
-        memcpy(rsp + got, o + 4, ol - 4u);
-        got += ol - 4u;
-        if (got >= total) {
-            break;
-        }
-        if (ol == 4u) {
-            return WH_ERROR_ABORTED; /* no progress */
-        }
-        a.offset = got; /* the rest of the same response */
-        a.reqLen = 0;
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_MEAS,
+                            NULL, 0, m, (uint32_t)sizeof(*m), out_errCode);
+}
+
+int wh_Am26xx_DiceLSign(whClientContext* c, uint32_t label,
+                        const uint8_t hash[WH_AM26XX_DICE_HASH_LEN],
+                        uint8_t sig[64], int32_t* out_errCode)
+{
+    whAm26xxSvcDiceLSign a;
+
+    if ((hash == NULL) || (sig == NULL) || (out_errCode == NULL)) {
+        return WH_ERROR_BADARGS;
     }
-    *rspLen = total;
-    return WH_ERROR_OK;
+    memset(&a, 0, sizeof(a));
+    a.label = label;
+    memcpy(a.hash, hash, sizeof(a.hash));
+    return _SvcRequestFixed(c, WH_AM26XX_SVC_DICE, WH_AM26XX_SVC_DICE_LSIGN, &a,
+                            (uint32_t)sizeof(a), sig, 64u, out_errCode);
 }
 
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */

@@ -167,6 +167,15 @@ int wh_Am26xx_ServerRegister(whAm26xxServer* am26xx)
     return WH_ERROR_OK;
 }
 
+/* SIPC core id of the request being served: the hardware mailbox's, set by
+ * wh_Am26xx_ServerWolfHsmSvc() around the (single threaded) request handling */
+static uint32_t g_callerCore = 0xFFFFFFFFu;
+
+uint32_t wh_Am26xx_ServerCallerCore(void)
+{
+    return g_callerCore;
+}
+
 int32_t wh_Am26xx_ServerWolfHsmSvc(uint8_t remoteCoreId, uint8_t remoteClientId,
                                   const uint8_t* req, uint32_t reqLen,
                                   uint8_t* resp, uint32_t respCap,
@@ -215,7 +224,9 @@ int32_t wh_Am26xx_ServerWolfHsmSvc(uint8_t remoteCoreId, uint8_t remoteClientId,
         (void)wh_Server_SetConnected(channel->server, WH_COMM_CONNECTED);
     }
 
+    g_callerCore = remoteCoreId;
     rc = wh_Server_HandleRequestMessage(channel->server);
+    g_callerCore = 0xFFFFFFFFu;
 
     t->haveReq = 0;
     t->req     = NULL;

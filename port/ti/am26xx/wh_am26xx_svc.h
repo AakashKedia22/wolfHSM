@@ -95,10 +95,11 @@
 #define WH_AM26XX_SVC_ERR_DISABLED        4 /* compiled out on the server */
 #define WH_AM26XX_SVC_ERR_STATE           5 /* call not allowed in the current
                                              * state (DICE chain order) */
-#define WH_AM26XX_SVC_ERR_EXISTS          6 /* DICE PROVISION: certs already stored */
-#define WH_AM26XX_SVC_ERR_CERT_PARSE      7 /* DICE PROVISION: not a usable DER cert */
-#define WH_AM26XX_SVC_ERR_CERT_SIG        8 /* DICE PROVISION: signature / issuer check failed */
-#define WH_AM26XX_SVC_ERR_CERT_KEY        9 /* DICE PROVISION: DeviceID cert key is not this HSM's */
+/* 6..9 were used by the P4 PROVISION sub-service (removed in P6, not reused) */
+#define WH_AM26XX_SVC_ERR_LOCKED         10 /* DICE: the attestation key is locked
+                                             * (R5F reset or debug opened since
+                                             * SEAL) until the next HSM reset */
+#define WH_AM26XX_SVC_ERR_CORE           11 /* DICE: caller core is not allowed */
 
 /* -------------------------------------------------------------------------
  * Message layout, carried in whMessageCustomCb_Data.buffer
@@ -221,20 +222,20 @@ typedef struct {
 #define WH_AM26XX_SVC_DICE_READ   0x0006u /* args whAm26xxSvcDiceRead, out token bytes */
 #define WH_AM26XX_SVC_DICE_DEVID_PUBKEY 0x0007u /* out 65 bytes: DeviceID public key (after L0) */
 #define WH_AM26XX_SVC_DICE_CERT_ALIAS   0x0008u /* args whAm26xxSvcDiceRead, out alias cert bytes (SEALED) */
-#define WH_AM26XX_SVC_DICE_PROVISION    0x0009u /* args whAm26xxSvcDiceProvision (SEALED, write-once) */
-#define WH_AM26XX_SVC_DICE_SPDM         0x000Au /* args whAm26xxSvcDiceSpdm (SEALED): one SPDM 1.2 request in, response chunk out */
+/* 0x0009 (PROVISION) and 0x000A (SPDM) were removed in P6 and are not reused */
+#define WH_AM26XX_SVC_DICE_MEAS         0x000Bu /* out whAm26xxSvcDiceMeas (SEALED, any core) */
+#define WH_AM26XX_SVC_DICE_LSIGN        0x000Cu /* args whAm26xxSvcDiceLSign, out r||s 64 B (SEALED, not LOCKED, R5F0_0) */
 
-/* NVM ids (client view, 8 bit) of the three certificate objects. The HSM keeps
- * them NONMODIFIABLE | NONDESTROYABLE: clients can read them, not change them. */
-#define WH_AM26XX_DICE_NVM_ROOTCERT  0xD0u
-#define WH_AM26XX_DICE_NVM_DEVCERT   0xD1u
-#define WH_AM26XX_DICE_NVM_ALIASCERT 0xD2u
-#define WH_AM26XX_DICE_CERT_MAX      768u /* largest cert PROVISION accepts */
+/* LSIGN label ids: the HSM builds the label block itself, the caller only
+ * names the id. Signed data = SHA-256(label block || hash). */
+#define WH_AM26XX_DICE_LABEL_SPDM12_CHALLENGE_AUTH 1u /* SPDM 1.2 "responder-challenge_auth signing" */
+#define WH_AM26XX_DICE_LABEL_SPDM12_MEASUREMENTS   2u /* SPDM 1.2 "responder-measurements signing" */
 
-/* whAm26xxSvcDiceStatus.certsStored bits */
-#define WH_AM26XX_DICE_CERT_ROOT  0x01u
-#define WH_AM26XX_DICE_CERT_DEV   0x02u
-#define WH_AM26XX_DICE_CERT_ALIAS 0x04u
+/* Core id (HSM mailbox) of R5F0_0, the only core that may use the IAK */
+#define WH_AM26XX_DICE_CORE_R5F0_0 0u
+
+/* Size of the alias cert the HSM keeps in its extension RAM */
+#define WH_AM26XX_DICE_ALIAS_MAX 640u
 
 /* whAm26xxSvcDiceStatus.state */
 #define WH_AM26XX_DICE_STATE_IDLE     0u /* nothing measured since POR */
@@ -246,6 +247,9 @@ typedef struct {
 /* whAm26xxSvcDiceStatus.flags */
 #define WH_AM26XX_DICE_FLAG_SELF_REPORT 0x01u /* bring-up: layer 0 hash supplied
                                                * by the client, NOT measured */
+#define WH_AM26XX_DICE_FLAG_LOCKED      0x02u /* IAK locked until HSM reset */
+#define WH_AM26XX_DICE_FLAG_DEBUG       0x04u /* debug was open at SEAL (alias cert flags.debug) */
+#define WH_AM26XX_DICE_FLAG_BOOT_AS_ROM 0x08u /* only the app hash is reported */
 
 #define WH_AM26XX_DICE_HASH_LEN      32u
 #define WH_AM26XX_DICE_NAME_LEN      16u
@@ -262,9 +266,12 @@ typedef struct {
     uint32_t tokenLen;   /* length of the token READ returns, 0 if none */
     uint32_t hsmVerLo;   /* HSMRt version (HsmClient_getVersion), low word */
     uint32_t hsmVerHi;   /* and high word (not in the token) */
-    uint32_t devCertMatch; /* 1: stored DeviceID cert holds this HSM's DeviceID key */
-    uint32_t certsStored;  /* WH_AM26XX_DICE_CERT_* bits, live */
     uint32_t aliasCertLen; /* length of the alias cert CERT_ALIAS returns, 0 if none */
+    uint32_t aliasCertNew; /* 1: SEAL signed a new alias cert (R5F: read CERT_ALIAS, update the storage) */
+    uint32_t aliasSigns;   /* alias certs signed since HSM reset (0 or 1) */
+    uint32_t rstAtSeal;    /* reset latch value read just before SEAL cleared it, diagnostic */
+    uint32_t rstRaw;       /* HSM_R5SS0_RST_INTAGG_STATUS_RAW (R5F reset latch), diagnostic */
+    uint32_t dbgBits;      /* debug state bits sampled at SEAL, diagnostic */
 } whAm26xxSvcDiceStatus;
 
 /* EXTEND args. name is the component description in the token, NUL padded
@@ -291,32 +298,24 @@ typedef struct {
     uint32_t len; /* at most WH_AM26XX_SVC_DATA_MAX */
 } whAm26xxSvcDiceRead;
 
-/* PROVISION: one chunk of the root cert (part 0) or the DeviceID cert (part 1),
- * DER. Send each part from offset 0 in order. The HSM checks and stores both
- * when both are complete. */
-#define WH_AM26XX_DICE_PROV_CHUNK 224u
+/* MEAS out: what the HSM measured, for the SPDM measurement blocks. appHash is
+ * the boot image hash the loader reported with EXTEND. With
+ * WH_AM26XX_DICE_BOOT_AS_ROM the boot hashes are zero and bootValid is 0. */
 typedef struct {
-    uint32_t part;   /* 0 root, 1 DeviceID */
-    uint32_t offset;
-    uint32_t total;  /* length of the whole cert */
-    uint32_t len;    /* bytes in data */
-    uint8_t  data[WH_AM26XX_DICE_PROV_CHUNK];
-} whAm26xxSvcDiceProvision;
+    uint32_t flags;      /* WH_AM26XX_DICE_FLAG_* (DEBUG, LOCKED, BOOT_AS_ROM) */
+    uint32_t appVersion;
+    uint32_t bootValid;  /* 1: hHsm, hL0 and swRev are reported */
+    uint32_t swRev;
+    uint8_t  appHash[WH_AM26XX_DICE_HASH_LEN];
+    uint8_t  hHsm[WH_AM26XX_DICE_HASH_LEN];
+    uint8_t  hL0[WH_AM26XX_DICE_HASH_LEN];
+} whAm26xxSvcDiceMeas;
 
-/* SPDM (P5, DICE-P5-SPEC.md): the HSM is the SPDM 1.2 responder. The caller
- * forwards raw request bytes and returns the response bytes unchanged.
- * reqLen > 0: process the request (offset must be 0). reqLen == 0: return the
- * next chunk of the response built by the last request, from offset. The reply
- * is {u32 total length of the response, then up to DATA_MAX - 4 bytes from
- * offset}. Requests over WH_AM26XX_SPDM_REQ_MAX bytes get an SPDM ERROR
- * (RequestTooLarge). */
-#define WH_AM26XX_SPDM_REQ_MAX 128u
-#define WH_AM26XX_SPDM_RSP_MAX 256u
+/* LSIGN args */
 typedef struct {
-    uint32_t offset;
-    uint32_t reqLen;
-    uint8_t  req[WH_AM26XX_SVC_DATA_MAX - 8u];
-} whAm26xxSvcDiceSpdm;
+    uint32_t label;      /* WH_AM26XX_DICE_LABEL_* */
+    uint8_t  hash[WH_AM26XX_DICE_HASH_LEN];
+} whAm26xxSvcDiceLSign;
 
 /* whAm26xxSvcDevKeyStatus.flags */
 #define WH_AM26XX_DEVKEY_FLAG_KEYS     0x01u /* keys derived, self-test passed */
@@ -438,16 +437,13 @@ int wh_Am26xx_DiceGetDevIdPubKey(whClientContext* c,
 /* alias certificate DER, read in chunks (length from STATUS aliasCertLen) */
 int wh_Am26xx_DiceGetAliasCert(whClientContext* c, uint8_t* buf, uint32_t cap,
                                uint32_t* outLen, int32_t* out_errCode);
-/* send root and DeviceID cert; *out_errCode is the HSM verdict (0 stored) */
-int wh_Am26xx_DiceProvision(whClientContext* c, const uint8_t* root,
-                            uint32_t rootLen, const uint8_t* dev,
-                            uint32_t devLen, int32_t* out_errCode);
-/* One SPDM request to the HSM (SPDM sub-service): the SPDM response (also an
- * SPDM ERROR) is read in chunks into rsp (cap bytes). *out_errCode is the
- * service verdict (not the SPDM error code). */
-int wh_Am26xx_DiceSpdm(whClientContext* c, const uint8_t* req, uint32_t reqLen,
-                       uint8_t* rsp, uint32_t cap, uint32_t* rspLen,
+/* what the HSM measured (MEAS) */
+int wh_Am26xx_DiceMeas(whClientContext* c, whAm26xxSvcDiceMeas* m,
                        int32_t* out_errCode);
+/* labeled sign with the IAK: sig = r||s over SHA-256(label block || hash) */
+int wh_Am26xx_DiceLSign(whClientContext* c, uint32_t label,
+                        const uint8_t hash[WH_AM26XX_DICE_HASH_LEN],
+                        uint8_t sig[64], int32_t* out_errCode);
 #endif /* WOLFHSM_CFG_ENABLE_CLIENT */
 
 #endif /* !PORT_TI_AM26XX_WH_AM26XX_SVC_H_ */

@@ -38,20 +38,23 @@
  *                   reduced into [1, n-1]; the CDI is zeroized
  *   TOKEN   COSE_Sign1 over the claims, ESP256, signed with d
  *
- * Device identity certificates (P4, DICE-P4-SPEC.md):
- *   L0      DeviceID: seed = HKDF(UDS, salt H_HSM, info "WOLFBOOT-DEVICEID"),
- *           d = HKDF(seed, salt "WOLFBOOT-DEVICEID", info "...-KEY"), reduced
- *           into [1, n-1]; public key by the PKA. d lives until SEAL.
- *   SEAL    the alias certificate (X.509, DiceTcbInfo) for the IAK is built
- *           from a fixed DER template and signed with the DeviceID key; it is
- *           stored in NVM only when its TBS differs from the stored one. The
- *           DeviceID private key is then zeroized.
- *   PROVISION  root cert + DeviceID cert (written once, after checks)
- *
- * SPDM (P5, DICE-P5-SPEC.md): in the SEALED state sub-service SPDM answers
- * SPDM 1.2 requests (VERSION, CAPABILITIES, ALGORITHMS, CHALLENGE_AUTH,
- * MEASUREMENTS) with measurements from its own records, signed by the alias
- * key behind the SPDM signing prefix.
+ * Device identity (P6, DICE-P6-SPEC.md):
+ *   L0      DeviceID: seed = HKDF(CDI_0, salt "WOLFBOOT-DEVICEID", info
+ *           "WOLFBOOT-DEVICEID"), d = HKDF(seed, ... "-KEY"), reduced into
+ *           [1, n-1]; public key by the PKA. d lives until SEAL. Bound to the
+ *           UDS, wolfBoot and the HSM firmware.
+ *   SEAL    the alias certificate (X.509, DiceTcbInfo with the app hash and the
+ *           debug flag) for the IAK is built from a fixed DER template. The
+ *           newest valid record of the certificate chain storage in OSPI (read
+ *           through the DAC window, R5F-written) is consulted: when its alias
+ *           cert has byte-identical TBS it is reused (no signing), else the HSM
+ *           signs a new one with the DeviceID key. The DeviceID private key is
+ *           then zeroized. The HSM never writes flash.
+ *   LSIGN   labeled signing with the IAK: SHA-256(label block || hash), the
+ *           HSM builds the label block (SPDM 1.2 signing contexts).
+ *   MEAS    what was measured; the R5F builds the SPDM measurement blocks.
+ *   Lock    R5SS0 reset latch or runtime debug open -> IAK zeroized, LOCKED.
+ *   Core    L0/EXTEND/SEAL/TOKEN/LSIGN only from R5F0_0 (mailbox core id).
  *
  * Calls out of order return WH_AM26XX_SVC_ERR_STATE and change nothing. A
  * failing step zeroizes all secrets and the chain stays failed until reset.
@@ -90,6 +93,22 @@
 #define WH_AM26XX_DICE_LIFECYCLE_SECURED 0x3000u
 #define WH_AM26XX_DICE_LIFECYCLE_SELF    0x4000u
 
+/* 1: boot firmware (HSM + wolfBoot) is locked ROM, only the app hash is
+ * reported (alias cert FWID, MEAS, token component). 0: the boot hashes are
+ * reported as well (products with updatable boot firmware). */
+#ifndef WH_AM26XX_DICE_BOOT_AS_ROM
+#define WH_AM26XX_DICE_BOOT_AS_ROM 1
+#endif
+
+/* R5SS0 reset latch bits that lock the IAK: R5SS POR (0), CORE0 (1),
+ * CORE0_VIM (3) of HSM_SOC_CTRL.HSM_R5SS0_RST_INTAGG_STATUS_RAW */
+#define WH_AM26XX_DICE_RST_MASK 0x0Bu
+/* all latch bits SEAL clears (adds CORE1 and CORE1_VIM, which also set at boot) */
+#define WH_AM26XX_DICE_RST_CLEAR_ALL 0x1Fu
+/* dbgState hook result: raw debug state bits in the low byte, and this bit
+ * when the platform decides debug is open */
+#define WH_AM26XX_DICE_DBG_OPEN 0x100u
+
 /* implementation id claim: SHA-256 of this string */
 #define WH_AM26XX_DICE_IMPL_ID_STRING "TI AM263Px wolfHSM DICE v1"
 
@@ -109,17 +128,18 @@ typedef struct {
     uint32_t       l0Len;
     /* Address reported in STATUS (the number l0Base was made from) */
     uint32_t l0Addr;
-    /* Certificate storage (optional: without it the service has no alias cert,
-     * PROVISION is refused with ERR_DISABLED). ids are WH_AM26XX_DICE_NVM_*.
-     * nvmLen returns 0 and the object length when the object exists. nvmWrite
-     * stores (or replaces) a server-internal object that clients can read but
-     * not modify or destroy, and counts as a keyring change. */
-    int (*nvmLen)(uint32_t id, uint32_t* len);
-    int (*nvmRead)(uint32_t id, uint32_t off, uint8_t* out, uint32_t len);
-    int (*nvmWrite)(uint32_t id, const uint8_t* data, uint32_t len);
-    /* Staging RAM for the two certs of PROVISION: 3 * WH_AM26XX_DICE_CERT_MAX
-     * bytes (root, DeviceID, scratch) (public data, may be extension RAM).
-     * The third slot also holds the last SPDM response. */
+    /* Certificate chain storage in the OSPI DAC window (8 KB, A/B records of
+     * wh_am26xx_cstore_fmt.h), or NULL when the window is not usable: then
+     * every SEAL signs a new alias cert. */
+    const uint8_t* (*certStore)(void);
+    /* R5SS0 reset latch (HSM_R5SS0_RST_INTAGG_STATUS_RAW) and clearing of the
+     * given bits. Optional (no lock without them). */
+    uint32_t (*rstStatus)(void);
+    void (*rstClear)(uint32_t bits);
+    /* Debug state at SEAL: non-zero when debug is open. Optional. */
+    uint32_t (*dbgState)(void);
+    /* RAM for the alias cert: WH_AM26XX_DICE_ALIAS_MAX bytes (public data, may
+     * be extension RAM) */
     uint8_t* stage;
 } whAm26xxDicePlat;
 
@@ -128,8 +148,14 @@ void wh_Am26xx_DiceInit(const whAm26xxDicePlat* plat);
 
 /* Service handler core. rng/devId are the server's. Returns
  * WH_AM26XX_SVC_ERR_* like a whAm26xxSvcHandler. */
-int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t subSvcId,
-                             const uint8_t* in, uint32_t inLen, uint8_t* out,
-                             uint32_t outCap, uint32_t* outLen);
+/* callerCore is the core id of the hardware mailbox, never from the payload */
+int32_t wh_Am26xx_DiceHandle(WC_RNG* rng, int devId, uint32_t callerCore,
+                             uint32_t subSvcId, const uint8_t* in,
+                             uint32_t inLen, uint8_t* out, uint32_t outCap,
+                             uint32_t* outLen);
+
+/* Lock the IAK until the next HSM reset (called when debug is opened at
+ * runtime). Safe in any state. */
+void wh_Am26xx_DiceLock(void);
 
 #endif /* !PORT_TI_AM26XX_TIFS_WH_AM26XX_DICE_H_ */

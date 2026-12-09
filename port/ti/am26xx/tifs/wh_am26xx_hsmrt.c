@@ -51,6 +51,7 @@
 #include <modules/crypto/crypto_rng_interface.h>
 #include <modules/asset/asset.h>
 #include <modules/hsmserver/hsm_version.h>
+#include <drivers/secmgr/secmgr.h>
 
 #include "wolfssl/wolfcrypt/settings.h"
 #include "wolfssl/wolfcrypt/types.h"
@@ -81,6 +82,7 @@
 #include "wh_am26xx_keyring.h"
 #ifdef WH_AM26XX_DICE
 #include "wh_am26xx_dice.h"
+#include "port/ti/am26xx/wh_am26xx_cstore_fmt.h"
 #endif
 
 /* SIPC core IDs of the client cores, one wolfHSM server context each */
@@ -286,57 +288,106 @@ static uint64_t _DiceHsmVersion(void)
     return (uint64_t)HSMRT_VERSION;
 }
 
-/* Certificate objects of DICE (root, DeviceID, alias cert). They live in the
- * NVM under the id a client with WH_AM26XX_HSMRT_CLIENT_ID sees as
- * WH_AM26XX_DICE_NVM_*, so clients read them with wh_Client_NvmRead(). Flags
- * NONMODIFIABLE | NONDESTROYABLE make the checked client paths (AddObject,
- * Destroy) refuse them; the HSM itself writes them with the unchecked add. The
- * add goes through the counting NVM callback: the keyring is dirty. */
-static uint8_t g_diceStage[3u * WH_AM26XX_DICE_CERT_MAX] WH_AM26XX_EXT_RAM;
+/* Alias cert RAM (HSM extension RAM, public data) */
+static uint8_t g_diceStage[WH_AM26XX_DICE_ALIAS_MAX] WH_AM26XX_EXT_RAM;
 
-static whNvmId _DiceNvmId(uint32_t id)
+/* HSM_SOC_CTRL R5SS0 reset aggregator (HSM owned, the R5F cannot reach it) */
+#define HSM_SOC_CTRL_BASE        0x40000000u
+#define R5SS0_RST_INTAGG_MASK    (HSM_SOC_CTRL_BASE + 0xB0u)
+#define R5SS0_RST_INTAGG_STATUS  (HSM_SOC_CTRL_BASE + 0xB4u)
+#define R5SS0_RST_INTAGG_RAW     (HSM_SOC_CTRL_BASE + 0xB8u)
+
+static uint32_t _DiceRstStatus(void)
 {
-    return wh_KeyId_TranslateObjectIdFromClient(
-        WH_KEYTYPE_NVM, WH_AM26XX_HSMRT_CLIENT_ID, (whKeyId)id);
+    return *(volatile uint32_t*)R5SS0_RST_INTAGG_RAW;
 }
 
-static int _DiceNvmLen(uint32_t id, uint32_t* len)
-{
-    whNvmMetadata meta;
+#ifndef WH_AM26XX_DICE_RST_CLEAR_REG
+#define WH_AM26XX_DICE_RST_CLEAR_REG R5SS0_RST_INTAGG_RAW /* write 1 clears (board, step 0) */
+#endif
 
-    if (wh_Nvm_GetMetadata(g_nvm, _DiceNvmId(id), &meta) != WH_ERROR_OK) {
-        return -1;
+static void _DiceRstClear(uint32_t bits)
+{
+    /* STATUS_RAW bits are write-1-to-clear; the STATUS register ignores writes
+     * (step 0, test-logs/p6-2026-12-09/step0.md) */
+    *(volatile uint32_t*)WH_AM26XX_DICE_RST_CLEAR_REG = bits;
+}
+
+/* Debug state bits (diagnostic value in STATUS.dbgBits):
+ *   0 SoC debug enabled   1 EMU enabled   2 trace enabled
+ *   3 DebugSS firewall disabled   4 DMSC debug TAP enabled
+ *   5 secure debug unlocked
+ * Board (step 0): closed device reads 0x08, DBG_PUBLIC_ENABLE boot reads 0x20.
+ * Open = any of bits 0,1,2,4,5, or the DebugSS firewall enabled (bit 3 clear). */
+static uint32_t _DiceDbgState(void)
+{
+    CSL_SecMgrRegs* r = SecMgr_getBaseAddress();
+    uint8_t         tr = 0, emu = 0, dbg = 0;
+    uint32_t        v;
+
+    SecMgr_getSOCDebugStatus(r, &tr, &emu, &dbg);
+    v = (dbg ? 1u : 0u) | (emu ? 2u : 0u) | (tr ? 4u : 0u);
+    v |= (SecMgr_isDebugSSFirewallDisabled(r) ? 8u : 0u);
+    v |= (SecMgr_isDMSCDebugTAPDisabled(r) ? 0u : 16u);
+    v |= (SecMgr_getLockSecureDebug(r) == SEC_MGR_BOOL_FALSE) ? 32u : 0u;
+    if (((v & 0x37u) != 0u) || ((v & 8u) == 0u)) {
+        v |= WH_AM26XX_DICE_DBG_OPEN;
     }
-    *len = meta.len;
+    return v;
+}
+
+/* The OSPI DAC window of the certificate chain storage, or NULL when the SBL
+ * left OSPI0 without direct access */
+static const uint8_t* _DiceCertStore(void)
+{
+    uint32_t cfg = *(volatile const uint32_t*)0x53808000u; /* OSPI0 CONFIG_REG */
+
+    if ((cfg & 0x81u) != 0x81u) { /* ENB_SPI | ENB_DIR_ACC */
+        return NULL;
+    }
+    return (const uint8_t*)(uintptr_t)(0x60000000u + WH_AM26XX_CSTORE_OFFSET);
+}
+
+#ifdef WH_AM26XX_DICE_PROBE
+/* Step 0 only: read/write the reset aggregator. op 0 read, 1 write STATUS,
+ * 2 write RAW, 3 write MASK. */
+int32_t wh_Am26xx_DiceProbe(uint32_t op, uint32_t val, uint32_t* o)
+{
+    switch (op) {
+    case 1: *(volatile uint32_t*)R5SS0_RST_INTAGG_STATUS = val; break;
+    case 2: *(volatile uint32_t*)R5SS0_RST_INTAGG_RAW = val; break;
+    case 3: *(volatile uint32_t*)R5SS0_RST_INTAGG_MASK = val; break;
+    default: break;
+    }
+    o[0] = *(volatile uint32_t*)R5SS0_RST_INTAGG_RAW;
+    o[1] = *(volatile uint32_t*)R5SS0_RST_INTAGG_STATUS;
+    o[2] = *(volatile uint32_t*)R5SS0_RST_INTAGG_MASK;
+    o[3] = _DiceDbgState();
     return 0;
 }
+#endif
 
-static int _DiceNvmRead(uint32_t id, uint32_t off, uint8_t* out, uint32_t len)
+/* P4 stored the certificates as NVM objects 0xD0..0xD2 (client ids) of the
+ * keyring. P6 keeps no certificate in the HSM: destroy leftovers once. The
+ * unchecked destroy ignores NONDESTROYABLE; the counting callback marks the
+ * keyring dirty so the application persists the cleaned keyring. */
+static void _DiceLegacyCleanup(void)
 {
-    return (wh_Nvm_Read(g_nvm, _DiceNvmId(id), off, len, out) == WH_ERROR_OK)
-               ? 0
-               : -1;
-}
-
-static int _DiceNvmWrite(uint32_t id, const uint8_t* data, uint32_t len)
-{
+    whNvmId       ids[3];
     whNvmMetadata meta;
-    static const char* const label[3] = {"dice-root", "dice-devid",
-                                         "dice-alias"};
+    uint32_t      i, n = 0;
 
-    memset(&meta, 0, sizeof(meta));
-    meta.id     = _DiceNvmId(id);
-    meta.access = WH_NVM_ACCESS_NONE;
-    meta.flags  = WH_NVM_FLAGS_NONMODIFIABLE | WH_NVM_FLAGS_NONDESTROYABLE;
-    meta.len    = (whNvmSize)len;
-    memcpy(meta.label, label[id - WH_AM26XX_DICE_NVM_ROOTCERT],
-           strlen(label[id - WH_AM26XX_DICE_NVM_ROOTCERT]));
-    int rc;
+    for (i = 0; i < 3; i++) {
+        whNvmId id = wh_KeyId_TranslateObjectIdFromClient(
+            WH_KEYTYPE_NVM, WH_AM26XX_HSMRT_CLIENT_ID, (whKeyId)(0xD0u + i));
 
-    wh_Am26xx_KeyringNvmInternal(1);
-    rc = wh_Nvm_AddObjectWithReclaim(g_nvm, &meta, (whNvmSize)len, data);
-    wh_Am26xx_KeyringNvmInternal(0);
-    return (rc == WH_ERROR_OK) ? 0 : -1;
+        if (wh_Nvm_GetMetadata(g_nvm, id, &meta) == WH_ERROR_OK) {
+            ids[n++] = id;
+        }
+    }
+    if (n != 0) {
+        (void)wh_Nvm_DestroyObjects(g_nvm, (whNvmId)n, ids);
+    }
 }
 
 /* The chain starts empty at every HSM boot, layer 0 is measured by DICE_L0 */
@@ -352,9 +403,10 @@ static void _DiceInit(void)
     plat.l0Base    = (const uint8_t*)(uintptr_t)WH_AM26XX_DICE_L0_ADDR;
     plat.l0Len     = WH_AM26XX_DICE_L0_LEN;
     plat.l0Addr    = WH_AM26XX_DICE_L0_ADDR;
-    plat.nvmLen    = _DiceNvmLen;
-    plat.nvmRead   = _DiceNvmRead;
-    plat.nvmWrite  = _DiceNvmWrite;
+    plat.certStore = _DiceCertStore;
+    plat.rstStatus = _DiceRstStatus;
+    plat.rstClear  = _DiceRstClear;
+    plat.dbgState  = _DiceDbgState;
     plat.stage     = g_diceStage;
     wh_Am26xx_DiceInit(&plat);
 }
@@ -522,6 +574,9 @@ int32_t HsmServer_wolfHsmInit(void)
      * DEVKEY status. */
     if (rc == 0) {
         (void)wh_Am26xx_KeyLoadFromFlash(&g_server[0]);
+#ifdef WH_AM26XX_DICE
+        _DiceLegacyCleanup();
+#endif
     }
 
     if (rc == 0) {

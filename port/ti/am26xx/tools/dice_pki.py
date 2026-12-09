@@ -2,7 +2,13 @@
 # port/ti/am26xx/tools/dice_pki.py
 #
 # TEST PKI and chain verifier for the AM263Px HSM DICE device identity
-# (DICE-P4-SPEC.md). Needs: cryptography, cbor2.
+# (DICE-P4-SPEC.md, P6: DICE-P6-SPEC.md). Needs: cryptography, cbor2.
+#
+# P6: the DeviceID certificate carries vendor/model only (no FWID: the boot
+# firmware is locked ROM, bound into the DeviceID key), the alias certificate
+# one FWID (the app hash) and the DiceTcbInfo flags (debug bit). issue-devid
+# plays the TI factory CA (the certdb folder, keyed by UEID, is the online
+# certificate database), fetch-devid the customer line.
 #
 #   init-root    create the TEST ONLY root CA (P-256, self-signed). The private
 #                key is a plain file in --dir: test use only, never commit it.
@@ -95,7 +101,7 @@ def der_items(buf):
         p += n
 
 
-def tcbinfo_der(vendor, model, fwids):
+def tcbinfo_der(vendor, model, fwids, flags=None):
     body = b""
     if vendor is not None:
         body += tlv(0x80, vendor.encode())
@@ -104,12 +110,14 @@ def tcbinfo_der(vendor, model, fwids):
     if fwids is not None:
         body += tlv(0xA6, b"".join(
             tlv(0x30, tlv(0x06, OID_SHA256) + tlv(0x04, h)) for h in fwids))
+    if flags is not None:
+        body += tlv(0x87, bytes([4, flags & 0xF0]))  # OperationalFlags, debug = 0x10
     return tlv(0x30, body)
 
 
 def tcbinfo_parse(der):
     """-> dict(vendor, model, fwids=[bytes] or None)"""
-    out = {"vendor": None, "model": None, "fwids": None}
+    out = {"vendor": None, "model": None, "fwids": None, "flags": None}
     items = list(der_items(der))
     if len(items) != 1 or items[0][0] != 0x30:
         raise ValueError("TcbInfo is not a SEQUENCE")
@@ -129,6 +137,10 @@ def tcbinfo_parse(der):
                     raise ValueError("FWID is not a SHA-256 digest")
                 fw.append(parts[1][1])
             out["fwids"] = fw
+        elif tag == 0x87:
+            if len(v) < 2 or v[0] > 7:
+                raise ValueError("bad OperationalFlags")
+            out["flags"] = v[1]
     return out
 
 
@@ -263,8 +275,8 @@ def components(claims):
 
 # ---- issue-devid ----
 
-def tcb_ext(vendor, model, fwids):
-    return x509.UnrecognizedExtension(OID_TCB, tcbinfo_der(vendor, model, fwids))
+def tcb_ext(vendor, model, fwids, flags=None):
+    return x509.UnrecognizedExtension(OID_TCB, tcbinfo_der(vendor, model, fwids, flags))
 
 
 def load_accepted(path):
@@ -275,8 +287,15 @@ def load_accepted(path):
             for k in ("hsm-firmware", "wolfboot", "boot-image")}
 
 
-def issue_devid(root_key, root_cert, devid_pub_point, ueid_hex, hhsm,
+def accepted_apps(accepted):
+    """P6: the accepted list is reduced to the app (boot-image) hashes"""
+    return None if accepted is None else accepted["boot-image"]
+
+
+def issue_devid(root_key, root_cert, devid_pub_point, ueid_hex, hhsm=None,
                 days=365, not_before=None):
+    """DeviceID certificate (P6: vendor/model only, no FWID; hhsm is ignored,
+    kept for older callers)"""
     pub = pub_from_point(devid_pub_point)
     nb = not_before or (now_utc() - datetime.timedelta(days=1))
     kid = key_id(devid_pub_point)
@@ -296,15 +315,15 @@ def issue_devid(root_key, root_cert, devid_pub_point, ueid_hex, hhsm,
             .add_extension(x509.SubjectKeyIdentifier(kid), False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
                 root_cert.public_key()), False)
-            .add_extension(tcb_ext("TI", "AM263Px", [hhsm]), False)
+            .add_extension(tcb_ext("TI", "AM263Px", None), False)
             .sign(root_key, hashes.SHA256()))
 
 
 def check_possession(devid_pub_point, alias_der, token, nonce, ueid_hex,
-                     accepted):
+                     accepted=None):
     """The device proves it holds the DeviceID private key: the alias cert it
-    returned is signed by it. The token ties the HSM firmware hash to the
-    alias key. Returns the H_HSM of the token."""
+    returned is signed by it, and its issuer carries the UEID. The token (when
+    given) ties the alias key to the same UEID and the nonce."""
     pub = pub_from_point(devid_pub_point)
     alias = x509.load_der_x509_certificate(alias_der)
     if not sig_ok(alias, pub):
@@ -313,20 +332,14 @@ def check_possession(devid_pub_point, alias_der, token, nonce, ueid_hex,
     if alias.issuer != devid_name(ueid_hex):
         fail("UEID_MISMATCH", "alias issuer is not the DeviceID subject of "
              "this UEID")
-    claims, parts = token_claims(token)
-    token_check_sig(parts, alias.public_key())
-    if claims.get(10) != nonce:
-        fail("NONCE", "token nonce is not the one sent")
-    t_ueid = claims.get(256)
-    if t_ueid is None or t_ueid.hex() != ueid_hex:
-        fail("UEID_MISMATCH", "token UEID differs from --ueid")
-    hhsm = components(claims).get("hsm-firmware")
-    if hhsm is None:
-        fail("FWID_MISSING", "token has no hsm-firmware component")
-    if accepted is not None and hhsm.hex() not in accepted["hsm-firmware"]:
-        fail("HASH_NOT_ACCEPTED", "hsm-firmware hash %s is not a released "
-             "HSM image" % hhsm.hex())
-    return hhsm
+    if token is not None:
+        claims, parts = token_claims(token)
+        token_check_sig(parts, alias.public_key())
+        if nonce is not None and claims.get(10) != nonce:
+            fail("NONCE", "token nonce is not the one sent")
+        t_ueid = claims.get(256)
+        if t_ueid is None or t_ueid.hex() != ueid_hex:
+            fail("UEID_MISMATCH", "token UEID differs from --ueid")
 
 
 def parse_log(path):
@@ -347,22 +360,26 @@ def hexarg(v):
     return bytes.fromhex(v)
 
 
+def ueid_from_alias(alias_der):
+    alias = x509.load_der_x509_certificate(alias_der)
+    sn = alias.issuer.get_attributes_for_oid(NameOID.SERIAL_NUMBER)
+    if not sn:
+        fail("UEID_MISMATCH", "alias issuer has no serialNumber")
+    return sn[0].value
+
+
 def cmd_issue_devid(a):
     log = parse_log(a.log) if a.log else {}
     pub = hexarg(a.devid_pub) or log.get("PROV:devid_pub")
     alias = hexarg(a.alias_cert) or log.get("PROV:alias_cert")
-    token = hexarg(a.token) or log.get("PROV:token")
-    nonce = hexarg(a.nonce) or log.get("PROV:nonce")
-    ueid = a.ueid
-    if None in (pub, alias, token, nonce):
-        print("need devid pub, alias cert, token and nonce (--log or args)")
+    token = hexarg(a.token) if a.token else log.get("PROV:token")
+    nonce = hexarg(a.nonce) if a.nonce else log.get("PROV:nonce")
+    if None in (pub, alias):
+        print("need the DeviceID public key and the alias cert (--log or args)")
         return EXIT_USAGE
-    if ueid is None:
-        claims, _ = token_claims(token)
-        ueid = claims[256].hex()
-    accepted = load_accepted(a.accepted)
     try:
-        hhsm = check_possession(pub, alias, token, nonce, ueid, accepted)
+        ueid = a.ueid or ueid_from_alias(alias)
+        check_possession(pub, alias, token, nonce, ueid)
     except PkiError as e:
         print("FAIL %s: %s" % (e.code, e.msg))
         return EXIT_FAIL
@@ -371,14 +388,31 @@ def cmd_issue_devid(a):
     root_cert = x509.load_der_x509_certificate(
         read_cert_file(os.path.join(a.dir, "root.der")))
     nb = now_utc(a.not_before) if a.not_before else None
-    cert = issue_devid(root_key, root_cert, pub, ueid, hhsm, a.days, nb)
+    cert = issue_devid(root_key, root_cert, pub, ueid, None, a.days, nb)
     der = cert.public_bytes(serialization.Encoding.DER)
     out = a.out or os.path.join(a.dir, "devid.der")
     open(out, "wb").write(der)
     open(os.path.splitext(out)[0] + ".pem", "wb").write(
         cert.public_bytes(serialization.Encoding.PEM))
-    print("proof of possession OK, H_HSM %s" % hhsm.hex())
+    print("proof of possession OK (alias cert signed by the DeviceID key)")
     print("DeviceID cert for UEID %s: %d bytes -> %s" % (ueid, len(der), out))
+    if a.certdb:
+        os.makedirs(a.certdb, exist_ok=True)
+        dbp = os.path.join(a.certdb, ueid + ".der")
+        open(dbp, "wb").write(der)
+        print("published in the certificate database: %s" % dbp)
+    return 0
+
+
+def cmd_fetch_devid(a):
+    p = os.path.join(a.certdb, a.ueid + ".der")
+    if not os.path.exists(p):
+        print("FAIL NOT_FOUND: no DeviceID certificate for UEID %s in %s" % (
+            a.ueid, a.certdb))
+        return EXIT_FAIL
+    der = open(p, "rb").read()
+    open(a.out, "wb").write(der)
+    print("DeviceID cert for UEID %s: %d bytes -> %s" % (a.ueid, len(der), a.out))
     return 0
 
 
@@ -399,9 +433,9 @@ def check_validity(cert, now, what):
         fail("EXPIRED", "%s expired at %s" % (what, cert.not_valid_after_utc))
 
 
-def verify_chain(root_trusted_der, root_dev_der, devid_der, alias_der, token,
-                 nonce, accepted, now):
-    """Raises PkiError. Returns a list of info lines."""
+def verify_certs(root_trusted_der, root_dev_der, devid_der, alias_der, now):
+    """Certificate rules of DICE-P6-SPEC.md 6 (1, 3, 4). Raises PkiError.
+    Returns (info lines, alias public key, app FWID, flags, devid cert)."""
     info = []
     # 0. the root the device sends is the one this server trusts
     if root_dev_der is not None and root_dev_der != root_trusted_der:
@@ -463,9 +497,7 @@ def verify_chain(root_trusted_der, root_dev_der, devid_der, alias_der, token,
     info.append("alias cert: signed by the DeviceID key, CA:FALSE, "
                 "digitalSignature")
 
-    # 3. TcbInfo fwids against the token
-    claims, parts = token_claims(token)
-    comps = components(claims)
+    # 3. DiceTcbInfo: DeviceID has vendor/model only, alias has the app FWID
     try:
         dext = devid.extensions.get_extension_for_oid(OID_TCB)
         aext = alias.extensions.get_extension_for_oid(OID_TCB)
@@ -476,21 +508,34 @@ def verify_chain(root_trusted_der, root_dev_der, devid_der, alias_der, token,
         at = tcbinfo_parse(aext.value.value)
     except ValueError as e:
         fail("TCBINFO_FORMAT", "DiceTcbInfo: %s" % e)
-    if dt["fwids"] is None or len(dt["fwids"]) != 1:
-        fail("TCBINFO_MISSING", "DeviceID cert has no single HSM fwid")
-    if at["fwids"] is None or len(at["fwids"]) != 2:
-        fail("TCBINFO_MISSING", "alias cert has no two fwids")
-    if comps.get("hsm-firmware") != dt["fwids"][0]:
-        fail("FWID_MISMATCH", "DeviceID cert fwid != token hsm-firmware "
-             "(HSM firmware changed: re-provision)")
-    if comps.get("wolfboot") != at["fwids"][0]:
-        fail("FWID_MISMATCH", "alias cert fwid[0] != token wolfboot")
-    app = comps.get("boot-image", bytes(32))
-    if app != at["fwids"][1]:
-        fail("FWID_MISMATCH", "alias cert fwid[1] != token boot-image")
-    info.append("TcbInfo fwids match the token components")
+    if dt["fwids"]:
+        fail("TCBINFO_FORMAT", "DeviceID cert must not carry a FWID (the boot "
+             "firmware is locked ROM)")
+    if at["fwids"] is None or len(at["fwids"]) != 1:
+        fail("TCBINFO_MISSING", "alias cert has no single app fwid")
+    if at["flags"] is None:
+        fail("TCBINFO_MISSING", "alias cert has no DiceTcbInfo flags")
+    if at["flags"] & 0x10:
+        fail("DEBUG_OPEN", "alias cert flags.debug is set: debug was open "
+             "when the device booted")
+    info.append("TcbInfo: DeviceID has no FWID, alias has one FWID (app "
+                "hash %s), flags.debug clear" % at["fwids"][0].hex()[:16])
+    return info, alias_pub, at["fwids"][0], at["flags"], devid
 
-    # 4. token signature and nonce
+
+def verify_chain(root_trusted_der, root_dev_der, devid_der, alias_der, token,
+                 nonce, accepted, now):
+    """Certificates + COSE token. Raises PkiError. Returns (info, claims)."""
+    info, alias_pub, app, flags, devid = verify_certs(
+        root_trusted_der, root_dev_der, devid_der, alias_der, now)
+    claims, parts = token_claims(token)
+    comps = components(claims)
+    if set(comps) != {"boot-image"}:
+        fail("FWID_MISMATCH", "token components %s, expected boot-image only" %
+             sorted(comps))
+    if comps["boot-image"] != app:
+        fail("FWID_MISMATCH", "alias cert fwid != token boot-image")
+    info.append("alias FWID matches the token boot-image component")
     token_check_sig(parts, alias_pub)
     if claims.get(10) != nonce:
         fail("NONCE", "token nonce %s is not the nonce sent %s" % (
@@ -502,19 +547,12 @@ def verify_chain(root_trusted_der, root_dev_der, devid_der, alias_der, token,
         fail("UEID_MISMATCH", "token UEID differs from the DeviceID cert "
              "serialNumber")
     info.append("token signed by the alias key, nonce fresh, UEID matches")
-
-    # 5. accepted hashes
-    if accepted is not None:
-        for name, key in (("hsm-firmware", "hsm-firmware"),
-                          ("wolfboot", "wolfboot"),
-                          ("boot-image", "boot-image")):
-            h = comps.get(name)
-            if h is None:
-                fail("FWID_MISSING", "token has no %s component" % name)
-            if h.hex() not in accepted[key]:
-                fail("HASH_NOT_ACCEPTED", "%s hash %s is not on the "
-                     "accepted list" % (name, h.hex()))
-        info.append("all component hashes are on the accepted list")
+    acc = accepted_apps(accepted)
+    if acc is not None:
+        if app.hex() not in acc:
+            fail("HASH_NOT_ACCEPTED", "app hash %s is not on the accepted "
+                 "list" % app.hex())
+        info.append("app hash is on the accepted list")
     return info, claims
 
 
@@ -568,7 +606,7 @@ def cmd_verify(a):
     for l in info:
         print("  ok  " + l)
     comps = components(claims)
-    for k in ("hsm-firmware", "wolfboot", "boot-image"):
+    for k in ("boot-image",):
         if k in comps:
             print("      %-13s %s" % (k, comps[k].hex()))
     print("      ueid          %s" % claims[256].hex())
@@ -601,11 +639,17 @@ def main():
     p.add_argument("--token")
     p.add_argument("--nonce")
     p.add_argument("--ueid", help="hex, default from the token")
-    p.add_argument("--accepted", help="accepted.json (hsm-firmware list)")
+    p.add_argument("--certdb", help="certificate database folder (UEID.der)")
     p.add_argument("--days", type=int, default=365)
     p.add_argument("--not-before", help="ISO time, default now - 1 day")
     p.add_argument("--out")
     p.set_defaults(f=cmd_issue_devid)
+
+    p = sp.add_parser("fetch-devid", help="customer line: DeviceID cert by UEID")
+    p.add_argument("--certdb", required=True)
+    p.add_argument("--ueid", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(f=cmd_fetch_devid)
 
     p = sp.add_parser("verify")
     p.add_argument("--root", required=True, help="trusted root (DER or PEM)")

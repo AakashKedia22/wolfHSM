@@ -14,7 +14,9 @@ CC ?= cc
 INC = -I$(HERE) -I$(AM26XX)/tifs -I$(WOLFHSM_DIR) -I$(WOLFSSL_DIR)
 DEF = -DWOLFHSM_CFG -DWOLFSSL_USER_SETTINGS -DWOLFHSM_CFG_ENABLE_SERVER
 CF_LIB = -std=gnu99 -O1 -g -w $(INC) $(DEF)
-CF_OWN = -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $(INC) $(DEF)
+CF_OWN = -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $(INC) $(DEF) $(EXTRA)
+INC += -I$(AM26XX)/..
+
 CF_COSE = -std=gnu99 -O1 -g -w -I$(WOLFCOSE_DIR)/include $(INC) $(DEF) \
           -DWOLFCOSE_LEAN -DWOLFCOSE_ENABLE_EXT_SIGN
 CF_REF = $(CF_COSE) -I$(HERE)/shadow -I$(WOLFBOOT_DIR)/include \
@@ -24,7 +26,8 @@ WC_SRC := $(wildcard $(WOLFSSL_DIR)/wolfcrypt/src/*.c)
 COSE_SRC := $(wildcard $(WOLFCOSE_DIR)/src/*.c)
 OBJS := $(patsubst %.c,$(BUILD)/wc/%.o,$(notdir $(WC_SRC))) \
         $(patsubst %.c,$(BUILD)/cose/%.o,$(notdir $(COSE_SRC))) \
-        $(BUILD)/ref_dice.o $(BUILD)/test_dice.o
+        $(BUILD)/ref_dice.o $(BUILD)/test_dice.o \
+        $(BUILD)/cstore_fmt.o $(BUILD)/blobstore_fmt.o
 vpath %.c $(WOLFSSL_DIR)/wolfcrypt/src $(WOLFCOSE_DIR)/src $(HERE)
 
 .PHONY: run clean
@@ -40,13 +43,11 @@ run: $(BUILD)/test_dice
 	DICE_TEST_OUT=$(OUT) $(BUILD)/test_dice
 	@if $(PYTHON) -c "import cryptography, cbor2" 2>/dev/null; then \
 	  $(PYTHON) $(HERE)/gen_test_pki.py $(OUT) && \
-	  DICE_TEST_OUT=$(OUT) DICE_TEST_PKI=$(OUT) $(BUILD)/test_dice && \
 	  $(PYTHON) $(TOOLS)/dice_pki.py verify --root $(OUT)/root.der \
 	    --devid $(OUT)/devid.der --alias $(OUT)/alias_cert.der \
-	    --token $(OUT)/p4_token.hex --nonce $(OUT)/p4_nonce.hex \
-	    --accepted $(OUT)/accepted.json && \
-	  $(PYTHON) $(HERE)/spdm_ref.py $(OUT); \
-	else echo "python cryptography/cbor2 missing: PROVISION and chain checks skipped"; fi
+	    --token $(OUT)/token.hex --nonce $(OUT)/chal.hex \
+	    --accepted $(OUT)/accepted.json; \
+	else echo "python cryptography/cbor2 missing: chain checks skipped"; fi
 
 $(BUILD)/test_dice: $(OBJS)
 	@$(CC) -o $@ $^ -lm
@@ -55,9 +56,13 @@ $(BUILD)/wc/%.o: %.c | $(BUILD)/wc
 	@$(CC) $(CF_LIB) -c -o $@ $<
 $(BUILD)/cose/%.o: %.c | $(BUILD)/cose
 	@$(CC) $(CF_COSE) -c -o $@ $<
+$(BUILD)/cstore_fmt.o: $(AM26XX)/wh_am26xx_cstore_fmt.c | $(BUILD)
+	@$(CC) $(CF_OWN) -c -o $@ $<
+$(BUILD)/blobstore_fmt.o: $(AM26XX)/wh_am26xx_blobstore_fmt.c | $(BUILD)
+	@$(CC) $(CF_LIB) -c -o $@ $<
 $(BUILD)/ref_dice.o: ref_dice.c | $(BUILD)
 	@$(CC) $(CF_REF) -c -o $@ $<
-$(BUILD)/test_dice.o: test_dice.c test_spdm.inc $(AM26XX)/tifs/wh_am26xx_dice.c $(AM26XX)/tifs/wh_am26xx_dice.h $(AM26XX)/wh_am26xx_svc.h | $(BUILD)
+$(BUILD)/test_dice.o: test_dice.c $(AM26XX)/tifs/wh_am26xx_dice.c $(AM26XX)/tifs/wh_am26xx_dice.h $(AM26XX)/wh_am26xx_svc.h | $(BUILD)
 	@$(CC) $(CF_OWN) -I$(WOLFCOSE_DIR)/include -DWOLFCOSE_LEAN -DWOLFCOSE_ENABLE_EXT_SIGN -c -o $@ $<
 $(BUILD) $(BUILD)/wc $(BUILD)/cose:
 	mkdir -p $@

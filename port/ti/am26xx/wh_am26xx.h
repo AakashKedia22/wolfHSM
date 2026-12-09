@@ -87,6 +87,10 @@ int32_t wh_Am26xx_ServerWolfHsmSvc(uint8_t remoteCoreId, uint8_t remoteClientId,
                                   uint8_t* resp, uint32_t respCap,
                                   uint32_t* respLen, void* arg);
 
+/* SIPC core id (hardware mailbox) of the request being served, valid inside
+ * request handling (service handlers); 0xFFFFFFFF outside */
+uint32_t wh_Am26xx_ServerCallerCore(void);
+
 #ifdef WOLFHSM_CFG_DMA
 /* Server DMA callback: client addresses are physical, so only checks them
  * against the TIFS HSM permissible address space for the operation. Register

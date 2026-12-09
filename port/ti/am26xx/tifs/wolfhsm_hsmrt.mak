@@ -46,12 +46,24 @@ WH_DICE ?= yes
 WH_AM26XX_DICE_L0_ADDR ?= 0x70002000
 WH_AM26XX_DICE_L0_LEN ?= 0x18000
 WH_DICE_L0_SELF_REPORT ?= no
+# P6: 1 = boot firmware is locked ROM, only the app hash is reported
+WH_DICE_BOOT_AS_ROM ?= 1
+# yes: verify the stored alias cert signature before reusing it (slower)
+WH_DICE_ALIAS_VERIFY ?= no
+# yes: step 0 probe sub-service of the R5SS0 reset latch (test builds only)
+WH_DICE_PROBE ?= no
 ifeq ($(WH_DICE),yes)
-DEFINES_common += -DWH_AM26XX_DICE \
+DEFINES_common += -DWH_AM26XX_DICE -DWH_AM26XX_DICE_BOOT_AS_ROM=$(WH_DICE_BOOT_AS_ROM) \
 	-DWH_AM26XX_DICE_L0_ADDR=$(WH_AM26XX_DICE_L0_ADDR)u \
 	-DWH_AM26XX_DICE_L0_LEN=$(WH_AM26XX_DICE_L0_LEN)u
 ifeq ($(WH_DICE_L0_SELF_REPORT),yes)
 DEFINES_common += -DWH_AM26XX_DICE_L0_SELF_REPORT
+endif
+ifeq ($(WH_DICE_ALIAS_VERIFY),yes)
+DEFINES_common += -DWH_AM26XX_DICE_ALIAS_VERIFY
+endif
+ifeq ($(WH_DICE_PROBE),yes)
+DEFINES_common += -DWH_AM26XX_DICE_PROBE
 endif
 endif
 
@@ -75,7 +87,7 @@ WH_PORT_FILES := \
 	wh_am26xx_blobstore_fmt.c \
 
 ifeq ($(WH_DICE),yes)
-WH_PORT_FILES += wh_am26xx_dice.c
+WH_PORT_FILES += wh_am26xx_dice.c wh_am26xx_cstore_fmt.c
 endif
 
 # wolfHSM core (client sources compile to nothing without
@@ -230,7 +242,9 @@ WH_CFG := WH_HW_CRYPTO=$(WH_HW_CRYPTO) WH_EXTRA_DEFINES=$(WH_EXTRA_DEFINES) \
 	WH_SHE_TEST=$(WH_SHE_TEST) WH_DICE=$(WH_DICE) \
 	WH_AM26XX_DICE_L0_ADDR=$(WH_AM26XX_DICE_L0_ADDR) \
 	WH_AM26XX_DICE_L0_LEN=$(WH_AM26XX_DICE_L0_LEN) \
-	WH_DICE_L0_SELF_REPORT=$(WH_DICE_L0_SELF_REPORT)
+	WH_DICE_L0_SELF_REPORT=$(WH_DICE_L0_SELF_REPORT) \
+	WH_DICE_BOOT_AS_ROM=$(WH_DICE_BOOT_AS_ROM) \
+	WH_DICE_ALIAS_VERIFY=$(WH_DICE_ALIAS_VERIFY) WH_DICE_PROBE=$(WH_DICE_PROBE)
 $(shell mkdir -p $(dir $(WH_CFG_FILE)); \
 	[ "`cat $(WH_CFG_FILE) 2>/dev/null`" = "$(WH_CFG)" ] || \
 	echo "$(WH_CFG)" > $(WH_CFG_FILE))

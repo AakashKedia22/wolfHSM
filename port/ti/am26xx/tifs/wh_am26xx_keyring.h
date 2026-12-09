@@ -57,10 +57,6 @@ int wh_Am26xx_KeyringNvmAddObject(void* context, whNvmMetadata* meta,
 int wh_Am26xx_KeyringNvmDestroyObjects(void* context, whNvmId list_count,
                                        const whNvmId* id_list);
 
-/* The HSM's own writes of the DICE certificate objects set this around the NVM
- * call; otherwise the callbacks above refuse those ids (WH_ERROR_ACCESS) */
-void wh_Am26xx_KeyringNvmInternal(int on);
-
 /* Seal every object of server's NVM into the export buffer. Returns 0 and the
  * image size, its sequence number and the object count. */
 int wh_Am26xx_KeyringExport(whServerContext* server, uint32_t* size,
