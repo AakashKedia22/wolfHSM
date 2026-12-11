@@ -1,0 +1,11 @@
+node_modules/
+src/
+vo/
+frames/
+chk/
+qc/
+*.wav
+*.aiff
+video.mp4
+timeline.json
+!film.html

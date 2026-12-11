@@ -1,0 +1,11 @@
+{
+  "name": "wolfhsm-film",
+  "private": true,
+  "type": "module",
+  "description": "Capture and render pipeline of the wolfHSM on AM263Px product film",
+  "dependencies": {
+    "playwright-core": "1.49.1",
+    "@fontsource/instrument-sans": "5.1.0",
+    "@fontsource/jetbrains-mono": "5.1.1"
+  }
+}

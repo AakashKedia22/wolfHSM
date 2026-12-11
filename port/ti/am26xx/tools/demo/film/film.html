@@ -1,0 +1,538 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>wolfHSM film</title>
+<style>
+@font-face { font-family: IS; font-weight: 400; src: url("node_modules/@fontsource/instrument-sans/files/instrument-sans-latin-400-normal.woff2"); }
+@font-face { font-family: IS; font-weight: 500; src: url("node_modules/@fontsource/instrument-sans/files/instrument-sans-latin-500-normal.woff2"); }
+@font-face { font-family: IS; font-weight: 600; src: url("node_modules/@fontsource/instrument-sans/files/instrument-sans-latin-600-normal.woff2"); }
+@font-face { font-family: JM; font-weight: 400; src: url("node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2"); }
+@font-face { font-family: JM; font-weight: 500; src: url("node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2"); }
+:root { --navy: #070d18; --navy2: #0c1628; --cyan: #22d3ee; --blue: #3b82f6; --ice: #cfe8ff; --steel: #8193a8; --green: #34d399; --amber: #fbbf24; --red: #f87171; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--navy); }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: IS, sans-serif; color: #e8f1fb; }
+.layer { position: absolute; inset: 0; }
+canvas { position: absolute; inset: 0; }
+.mono { font-family: JM, monospace; }
+
+/* hook text + title */
+.hookline { position: absolute; left: 160px; width: 1100px; font-size: 58px; font-weight: 500; line-height: 1.18; letter-spacing: -0.015em; color: #f2f7fd; text-shadow: 0 0 40px rgba(34,211,238,.18); }
+.hookline em { font-style: normal; color: var(--cyan); }
+#title { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: grid; place-content: center; text-align: center; }
+#title .kick { font-size: 20px; letter-spacing: .32em; color: var(--cyan); font-weight: 500; margin-bottom: 22px; }
+#title h1 { font-size: 150px; font-weight: 600; letter-spacing: -0.035em; line-height: .95; background: linear-gradient(180deg, #ffffff 30%, #a9c7e6); -webkit-background-clip: text; color: transparent; }
+#title .sub { font-size: 40px; font-weight: 500; color: #cfe3f7; margin-top: 18px; letter-spacing: -0.005em; }
+#title .sub b { color: var(--cyan); font-weight: 600; }
+#title .rule { width: 520px; height: 2px; margin: 34px auto 0; background: linear-gradient(90deg, transparent, var(--cyan), transparent); }
+
+/* architecture */
+#arch text { font-family: IS, sans-serif; }
+.illus { position: absolute; right: 48px; bottom: 30px; font-size: 15px; color: #6b7e94; letter-spacing: .04em; }
+
+/* GUI window */
+#win { position: absolute; left: 76.8px; top: 43.2px; width: 1766.4px; height: 993.6px; border-radius: 16px; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(120,180,230,.28), 0 0 60px rgba(34,211,238,.16), 0 40px 120px rgba(0,0,0,.6); background: #eef1f4; transform-origin: 50% 50%; }
+#wrap { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; transform: scale(0.92); }
+#content { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+#content img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+#gui2 { opacity: 0; }
+#focus { position: absolute; border: 3px solid var(--cyan); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(6,12,22,.52), 0 0 26px rgba(34,211,238,.7), inset 0 0 18px rgba(34,211,238,.25); pointer-events: none; }
+#focus.bad { border-color: var(--amber); box-shadow: 0 0 0 9999px rgba(6,12,22,.52), 0 0 26px rgba(251,191,36,.75), inset 0 0 18px rgba(251,191,36,.25); }
+.callout { position: absolute; padding: 12px 18px 12px 16px; border-radius: 10px; background: rgba(7,13,24,.92); border: 1px solid rgba(34,211,238,.55); box-shadow: 0 10px 30px rgba(0,0,0,.45);
+  font-size: 26px; font-weight: 500; color: #f2f8ff; white-space: nowrap; }
+.callout .k { display: block; font-size: 14px; letter-spacing: .2em; color: var(--cyan); font-weight: 500; margin-bottom: 3px; }
+.callout.bad { border-color: rgba(251,191,36,.7); }
+.callout.bad .k { color: var(--amber); }
+.callout .v { font-family: JM, monospace; font-size: 23px; color: #ffffff; }
+#refcard { position: absolute; right: 40px; top: 40px; width: 640px; padding: 22px 26px; border-radius: 14px; background: rgba(7,13,24,.94); border: 1px solid rgba(34,211,238,.5); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+#refcard .k { font-size: 14px; letter-spacing: .2em; color: var(--cyan); }
+#refcard .t { font-size: 22px; margin: 4px 0 14px; color: #dfeaf6; }
+#refcard .row { display: grid; grid-template-columns: 120px 1fr 34px; align-items: center; font-size: 21px; padding: 7px 0; border-top: 1px solid rgba(129,147,168,.25); }
+#refcard .row span:first-child { color: var(--steel); font-size: 18px; }
+#refcard .ok { color: var(--green); font-size: 26px; text-align: right; }
+
+/* lower third */
+#lower { position: absolute; left: 118px; bottom: 82px; padding: 16px 26px 18px 22px; border-left: 4px solid var(--cyan); background: rgba(7,13,24,.86); border-radius: 0 12px 12px 0; box-shadow: 0 14px 40px rgba(0,0,0,.4); }
+#lower .k { font-size: 16px; letter-spacing: .26em; color: var(--cyan); font-weight: 500; }
+#lower .t { font-size: 34px; font-weight: 500; color: #fff; margin-top: 3px; letter-spacing: -0.01em; }
+#badge { position: absolute; right: 120px; top: 76px; padding: 8px 16px; border-radius: 999px; background: rgba(7,13,24,.85); border: 1px solid rgba(34,211,238,.5); font-size: 20px; color: var(--ice); }
+#badge i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--cyan); margin-right: 9px; box-shadow: 0 0 10px var(--cyan); }
+
+/* payoff */
+.tile { position: absolute; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px rgba(120,180,230,.3), 0 30px 80px rgba(0,0,0,.55); background-repeat: no-repeat; background-color: #eef1f4; }
+.plabel { position: absolute; font-size: 30px; font-weight: 500; color: #fff; text-align: center; }
+.plabel .k { display: block; font-size: 15px; letter-spacing: .24em; color: var(--cyan); margin-bottom: 6px; }
+
+/* close */
+#close { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+#close h2 { font-size: 104px; font-weight: 600; letter-spacing: -0.03em; background: linear-gradient(180deg, #fff 30%, #a9c7e6); -webkit-background-clip: text; color: transparent; }
+#close .on { font-size: 36px; color: #cfe3f7; margin-top: 8px; }
+#close .on b { color: var(--cyan); font-weight: 600; }
+#close .stmt { font-size: 48px; font-weight: 500; margin-top: 44px; color: #fff; }
+#close .facts { font-size: 20px; color: #8fa6bf; margin-top: 26px; letter-spacing: .02em; }
+#close .facts span { color: #d7e7f7; }
+
+#vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,.55) 100%); }
+#fade { position: absolute; inset: 0; background: #000; pointer-events: none; }
+</style></head>
+<body><div id="stage">
+  <canvas id="bg" width="1920" height="1080"></canvas>
+  <canvas id="hookc" width="1920" height="1080"></canvas>
+  <div class="layer" id="hooktext">
+    <div class="hookline" id="h1" style="top:360px">Every connected device needs one place<br>where its <em>secrets stay secret.</em></div>
+    <div class="hookline" id="h2" style="top:560px">On the TI AM263Px, that place is<br><em>built into the silicon.</em></div>
+  </div>
+  <div id="title">
+    <div class="kick">HARDWARE SECURITY MODULE</div>
+    <h1>wolfHSM</h1>
+    <div class="sub">on the <b>TI AM263Px</b></div>
+    <div class="rule"></div>
+  </div>
+  <svg id="arch" class="layer" viewBox="0 0 1920 1080" width="1920" height="1080"></svg>
+  <div class="illus" id="illus">Illustrative diagram</div>
+
+  <div id="win">
+    <div id="wrap">
+      <div id="content"><img id="gui"><img id="gui2"></div>
+      <div id="focus"></div>
+      <div class="callout" id="co"><span class="k" id="cok"></span><span id="cot"></span></div>
+    </div>
+  </div>
+  <div id="refcard">
+    <div class="k">PUBLISHED TEST VECTOR</div>
+    <div class="t">AES-GCM test case 2 (zero key, IV and plaintext)</div>
+    <div class="row"><span>Ciphertext</span><span class="mono">0388dace 60b6a392 f328c2b9 71b2fe78</span><span class="ok" id="ok1">✓</span></div>
+    <div class="row"><span>Tag</span><span class="mono">ab6e47d4 2cec13bd f53a67b2 1257bddf</span><span class="ok" id="ok2">✓</span></div>
+  </div>
+  <div id="lower"><div class="k" id="lk"></div><div class="t" id="lt"></div></div>
+  <div id="badge"><i></i><span id="bt"></span></div>
+
+  <div class="layer" id="payoff">
+    <div class="tile" id="t1"></div><div class="tile" id="t2"></div><div class="tile" id="t3"></div>
+    <div class="plabel" id="p1"><span class="k">KEYS</span>Held in hardware</div>
+    <div class="plabel" id="p2"><span class="k">RESULTS</span>Verified against published standards</div>
+    <div class="plabel" id="p3"><span class="k">INTEGRITY</span>Altered data rejected</div>
+  </div>
+
+  <div id="close">
+    <h2>wolfHSM</h2>
+    <div class="on">on the <b>TI AM263Px</b></div>
+    <div class="stmt" id="stmt">Security you can verify.</div>
+    <div class="facts" id="facts">Measured on the LaunchPad: <span>105 ms boot</span>, <span>108 checks passed</span>, <span>code executing in place from OSPI flash</span></div>
+  </div>
+  <div id="vig"></div>
+  <div id="fade"></div>
+</div>
+<script>
+// ------------------------------------------------------------------ helpers
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+const eout = (k) => 1 - Math.pow(1 - k, 3);
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const fadeIO = (t, a, b, f = 0.5) => Math.min(seg(t, a, a + f), 1 - seg(t, b - f, b));
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+let TL, CLIPS, STILLS;
+
+// ------------------------------------------------------------- background
+const bgc = document.createElement("canvas"); bgc.width = 2200; bgc.height = 1300;
+(function drawBg() {
+  const g = bgc.getContext("2d"), r = rng(7);
+  const gr = g.createRadialGradient(1100, 600, 100, 1100, 650, 1300);
+  gr.addColorStop(0, "#0e1b31"); gr.addColorStop(1, "#060b15");
+  g.fillStyle = gr; g.fillRect(0, 0, 2200, 1300);
+  g.strokeStyle = "rgba(80,140,200,0.07)"; g.lineWidth = 1;
+  for (let x = 0; x < 2200; x += 44) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 1300); g.stroke(); }
+  for (let y = 0; y < 1300; y += 44) { g.beginPath(); g.moveTo(0, y); g.lineTo(2200, y); g.stroke(); }
+  g.lineWidth = 1.5;
+  for (let i = 0; i < 90; i++) {
+    let x = Math.round(r() * 50) * 44, y = Math.round(r() * 30) * 44;
+    g.strokeStyle = `rgba(60,170,230,${0.05 + r() * 0.08})`; g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 4; k++) { const d = r() < 0.5 ? 0 : 1, l = (2 + Math.floor(r() * 5)) * 44; if (d) x += (r() < .5 ? -1 : 1) * l; else y += (r() < .5 ? -1 : 1) * l; g.lineTo(x, y); }
+    g.stroke(); g.fillStyle = "rgba(90,190,240,0.18)"; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill();
+  }
+})();
+function drawBackground(t, alpha) {
+  const c = $("bg").getContext("2d");
+  c.globalAlpha = 1; c.fillStyle = "#060b15"; c.fillRect(0, 0, 1920, 1080);
+  c.globalAlpha = alpha;
+  c.drawImage(bgc, -120 + Math.sin(t * 0.05) * 60, -110 + Math.cos(t * 0.04) * 40);
+  c.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------- hook traces
+const CHIP = { x: 1460, y: 540, s: 250 };
+const traces = (() => {
+  const r = rng(42), out = [];
+  for (let i = 0; i < 64; i++) {
+    const side = i % 4, pts = [];
+    let x, y;
+    if (side === 0) { x = -20; y = 80 + r() * 920; } else if (side === 1) { x = 1940; y = 80 + r() * 920; }
+    else if (side === 2) { x = 700 + r() * 1220; y = -20; } else { x = 700 + r() * 1220; y = 1100; }
+    pts.push([x, y]);
+    const tx = CHIP.x + (r() - 0.5) * CHIP.s * 0.9, ty = CHIP.y + (r() - 0.5) * CHIP.s * 0.9;
+    const mx = lerp(x, tx, 0.35 + r() * 0.4);
+    pts.push([mx, y]);
+    const dy = ty - y, my = y + dy * (0.5 + r() * 0.3);
+    pts.push([mx + Math.sign(tx - mx) * Math.abs(my - y) * 0.0, my]);
+    pts.push([tx + (mx - tx) * 0.2, my]);
+    pts.push([tx, ty]);
+    let L = 0; const lens = [];
+    for (let k = 1; k < pts.length; k++) { const l = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); lens.push(l); L += l; }
+    out.push({ pts, lens, L, delay: r() * 2.2, speed: 0.8 + r() * 0.5, hue: r() });
+  }
+  return out;
+})();
+function pointAt(tr, d) {
+  for (let k = 0; k < tr.lens.length; k++) { if (d <= tr.lens[k]) { const a = tr.pts[k], b = tr.pts[k + 1], q = d / tr.lens[k]; return [lerp(a[0], b[0], q), lerp(a[1], b[1], q)]; } d -= tr.lens[k]; }
+  return tr.pts[tr.pts.length - 1];
+}
+function drawHook(t, alpha, chipGlow) {
+  const c = $("hookc").getContext("2d");
+  c.clearRect(0, 0, 1920, 1080);
+  if (alpha <= 0) return;
+  c.globalAlpha = alpha;
+  for (const tr of traces) {
+    const prog = clamp((t - 0.3 - tr.delay) / (3.2 / tr.speed));
+    if (prog <= 0) continue;
+    const dist = tr.L * eout(prog);
+    c.strokeStyle = `rgba(${60 + tr.hue * 40},${170 + tr.hue * 50},240,0.42)`; c.lineWidth = 1.6;
+    c.beginPath(); c.moveTo(tr.pts[0][0], tr.pts[0][1]);
+    let rem = dist;
+    for (let k = 0; k < tr.lens.length && rem > 0; k++) {
+      const l = Math.min(rem, tr.lens[k]), a = tr.pts[k], b = tr.pts[k + 1], q = l / tr.lens[k];
+      c.lineTo(lerp(a[0], b[0], q), lerp(a[1], b[1], q)); rem -= l;
+    }
+    c.stroke();
+    // pulses travelling to the chip once the trace is drawn
+    if (prog >= 1) {
+      const ph = ((t * 0.35 * tr.speed + tr.delay) % 1);
+      const [px, py] = pointAt(tr, tr.L * ph);
+      const gr = c.createRadialGradient(px, py, 0, px, py, 14);
+      gr.addColorStop(0, "rgba(160,240,255,0.95)"); gr.addColorStop(1, "rgba(34,211,238,0)");
+      c.fillStyle = gr; c.beginPath(); c.arc(px, py, 14, 0, 7); c.fill();
+    }
+  }
+  // chip
+  const s = CHIP.s, x0 = CHIP.x - s / 2, y0 = CHIP.y - s / 2, gl = chipGlow;
+  const halo = c.createRadialGradient(CHIP.x, CHIP.y, 20, CHIP.x, CHIP.y, 380);
+  halo.addColorStop(0, `rgba(34,211,238,${0.38 * gl})`); halo.addColorStop(1, "rgba(34,211,238,0)");
+  c.fillStyle = halo; c.fillRect(CHIP.x - 400, CHIP.y - 400, 800, 800);
+  c.fillStyle = "#0a1526"; c.strokeStyle = `rgba(110,200,245,${0.5 + 0.5 * gl})`; c.lineWidth = 2;
+  for (let i = 0; i < 12; i++) { const o = x0 + 18 + i * ((s - 36) / 11);
+    c.fillStyle = `rgba(150,190,220,${0.35 + 0.4 * gl})`; c.fillRect(o - 3, y0 - 16, 6, 16); c.fillRect(o - 3, y0 + s, 6, 16); c.fillRect(x0 - 16, o - 3, 16, 6); c.fillRect(x0 + s, o - 3, 16, 6); }
+  const body = c.createLinearGradient(x0, y0, x0 + s, y0 + s);
+  body.addColorStop(0, "#14243c"); body.addColorStop(1, "#0a1424");
+  c.fillStyle = body; roundRect(c, x0, y0, s, s, 18); c.fill(); c.stroke();
+  const core = c.createRadialGradient(CHIP.x, CHIP.y, 4, CHIP.x, CHIP.y, s * 0.42);
+  core.addColorStop(0, `rgba(120,235,255,${0.85 * gl})`); core.addColorStop(1, "rgba(34,211,238,0)");
+  c.fillStyle = core; roundRect(c, x0 + 30, y0 + 30, s - 60, s - 60, 12); c.fill();
+  c.strokeStyle = `rgba(160,235,255,${0.25 + 0.6 * gl})`; roundRect(c, x0 + 30, y0 + 30, s - 60, s - 60, 12); c.stroke();
+  c.fillStyle = `rgba(235,248,255,${gl})`; c.font = "600 30px IS"; c.textAlign = "center"; c.fillText("AM263Px", CHIP.x, CHIP.y + 4);
+  c.fillStyle = `rgba(150,210,240,${gl * 0.9})`; c.font = "500 17px IS"; c.fillText("Texas Instruments", CHIP.x, CHIP.y + 32);
+  c.globalAlpha = 1;
+}
+function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+
+// ------------------------------------------------------------- architecture
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; (parent || $("arch")).appendChild(e); return e; }
+const A = {};
+function buildArch() {
+  const s = $("arch");
+  const defs = el("defs", {}, s);
+  const f = el("filter", { id: "glow", x: "-30%", y: "-30%", width: "160%", height: "160%" }, defs);
+  el("feGaussianBlur", { stdDeviation: "6", result: "b" }, f); const m = el("feMerge", {}, f); el("feMergeNode", { in: "b" }, m); el("feMergeNode", { in: "SourceGraphic" }, m);
+  const box = (id, x, y, w, h, title, sub, opts = {}) => {
+    const g = el("g", { id, opacity: 0 }, s); A[id] = g;
+    el("rect", { x, y, width: w, height: h, rx: opts.rx || 14, fill: opts.fill || "rgba(14,27,48,0.92)", stroke: opts.stroke || "rgba(110,190,240,0.75)", "stroke-width": opts.sw || 2, "stroke-dasharray": opts.dash || "none" }, g);
+    if (title) el("text", { x: x + (opts.cx ? w / 2 : 22), y: y + (opts.ty || 40), fill: opts.tc || "#eaf4ff", "font-size": opts.fs || 26, "font-weight": 600, "text-anchor": opts.cx ? "middle" : "start" }, g, title);
+    if (sub) (Array.isArray(sub) ? sub : [sub]).forEach((t, i) => el("text", { x: x + (opts.cx ? w / 2 : 22), y: y + (opts.ty || 40) + 30 + i * 26, fill: "#9db4cc", "font-size": opts.sfs || 20, "text-anchor": opts.cx ? "middle" : "start" }, g, t));
+    return g;
+  };
+  // the device
+  box("die", 470, 150, 1180, 790, "TI AM263Px", null, { rx: 26, fill: "rgba(9,18,33,0.75)", stroke: "rgba(120,180,230,0.55)", fs: 24, tc: "#9fd6f5", ty: 46 });
+  box("r5f", 530, 250, 450, 330, "Arm Cortex-R5F", ["Application cores", "wolfHSM client"], {});
+  box("iso", 1080, 220, 520, 600, "Isolated security subsystem", null, { fill: "rgba(34,211,238,0.04)", stroke: "rgba(34,211,238,0.9)", dash: "10 8", fs: 18, tc: "#67e8f9", ty: 32, sw: 2.5 });
+  box("hsm", 1120, 270, 440, 520, "Hardware security module", ["wolfHSM server"], { fill: "rgba(13,30,52,0.95)", stroke: "rgba(34,211,238,0.85)", ty: 46 });
+  const eng = [["eng1", "AES engine"], ["eng2", "ECC (PKA)"], ["eng3", "TRNG"], ["eng4", "Key store"]];
+  eng.forEach(([id, label], i) => {
+    const x = 1150 + (i % 2) * 200, y = 400 + Math.floor(i / 2) * 120;
+    box(id, x, y, 180, 92, label, null, { cx: true, fs: 22, ty: 54, fill: i === 3 ? "rgba(34,211,238,0.12)" : "rgba(20,44,74,0.95)", stroke: i === 3 ? "rgba(34,211,238,0.95)" : "rgba(110,190,240,0.7)" });
+  });
+  // lock glyph on key store
+  const lk = el("g", { id: "lock", opacity: 0 }, s); A.lock = lk;
+  el("rect", { x: 1508, y: 560, width: 26, height: 20, rx: 4, fill: "#67e8f9" }, lk);
+  el("path", { d: "M1513 560 v-7 a8 8 0 0 1 16 0 v7", stroke: "#67e8f9", "stroke-width": 3, fill: "none" }, lk);
+  // secure IPC link
+  const ipc = el("g", { id: "ipc", opacity: 0 }, s); A.ipc = ipc;
+  el("line", { x1: 980, y1: 380, x2: 1120, y2: 380, stroke: "rgba(34,211,238,0.85)", "stroke-width": 3 }, ipc);
+  el("line", { x1: 980, y1: 440, x2: 1120, y2: 440, stroke: "rgba(52,211,153,0.85)", "stroke-width": 3 }, ipc);
+  el("text", { x: 1050, y: 360, fill: "#a5f3fc", "font-size": 18, "text-anchor": "middle" }, ipc, "requests");
+  el("text", { x: 1050, y: 472, fill: "#a7f3d0", "font-size": 18, "text-anchor": "middle" }, ipc, "results");
+  el("text", { x: 1050, y: 520, fill: "#8aa3bd", "font-size": 16, "text-anchor": "middle" }, ipc, "secure IPC");
+  A.req = el("circle", { r: 9, cx: 980, cy: 380, fill: "#a5f3fc", filter: "url(#glow)", opacity: 0 }, s);
+  A.res = el("circle", { r: 9, cx: 1120, cy: 440, fill: "#6ee7b7", filter: "url(#glow)", opacity: 0 }, s);
+  // flash + RL2
+  box("rl2", 580, 640, 350, 84, "RL2 flash cache", ["on-chip RAM"], { ty: 36, fs: 22, sfs: 17 });
+  box("flash", 560, 990, 390, 70, "OSPI flash (8D)", null, { cx: true, ty: 45, fs: 24, fill: "rgba(20,36,60,0.95)" });
+  const xip = el("g", { id: "xip", opacity: 0 }, s); A.xip = xip;
+  el("line", { x1: 755, y1: 990, x2: 755, y2: 724, stroke: "rgba(34,211,238,0.85)", "stroke-width": 3, "stroke-dasharray": "8 7", id: "xipline" }, xip);
+  el("line", { x1: 755, y1: 640, x2: 755, y2: 580, stroke: "rgba(34,211,238,0.85)", "stroke-width": 3 }, xip);
+  el("text", { x: 775, y: 900, fill: "#a5f3fc", "font-size": 20 }, xip, "execute in place");
+  // host
+  box("host", 70, 440, 330, 150, "Host PC", ["wolfHSM console", "(browser)"], { ty: 44 });
+  const uart = el("g", { id: "uart", opacity: 0 }, s); A.uart = uart;
+  el("line", { x1: 400, y1: 515, x2: 530, y2: 515, stroke: "rgba(110,190,240,0.85)", "stroke-width": 3 }, uart);
+  el("text", { x: 465, y: 500, fill: "#9db4cc", "font-size": 18, "text-anchor": "middle" }, uart, "UART");
+}
+function show(id, a, dy = 0) { const g = A[id]; g.setAttribute("opacity", a.toFixed(3)); g.setAttribute("transform", `translate(0 ${((1 - a) * dy).toFixed(1)})`); }
+function renderArch(t, alpha) {
+  const s = $("arch");
+  s.style.opacity = alpha; $("illus").style.opacity = alpha;
+  if (alpha <= 0) return;
+  const C = TL.cues;
+  show("die", eout(seg(t, 15.0, 15.9)), 20);
+  show("r5f", eout(seg(t, 15.8, 16.6)), 16);
+  show("iso", eout(seg(t, C.hsm_in - 0.2, C.hsm_in + 0.6)), 16);
+  show("hsm", eout(seg(t, C.hsm_in, C.hsm_in + 0.8)), 16);
+  ["eng1", "eng2", "eng3", "eng4"].forEach((id, i) => show(id, eout(seg(t, C.engines[i], C.engines[i] + 0.5)), 14));
+  show("lock", eout(seg(t, C.engines[3] + 0.3, C.engines[3] + 0.8)));
+  show("ipc", eout(seg(t, 27.4, 28.1)));
+  // packets: request -> engines glow -> result
+  let rq = 0, rs = 0, glow = 0;
+  for (const p of C.pkt) {
+    const a = seg(t, p, p + 0.7), b = seg(t, p + 0.9, p + 1.6);
+    if (t >= p && t < p + 0.7) { rq = 1; A.req.setAttribute("cx", lerp(980, 1120, ease(a))); }
+    if (t >= p + 0.6 && t < p + 1.0) glow = Math.max(glow, 1 - Math.abs(t - (p + 0.8)) / 0.2);
+    if (t >= p + 0.9 && t < p + 1.6) { rs = 1; A.res.setAttribute("cx", lerp(1120, 980, ease(b))); }
+  }
+  A.req.setAttribute("opacity", rq); A.res.setAttribute("opacity", rs);
+  ["eng1", "eng2", "eng3"].forEach((id) => A[id].querySelector("rect").setAttribute("stroke", glow > 0 ? `rgba(34,211,238,${0.7 + 0.3 * glow})` : "rgba(110,190,240,0.7)"));
+  ["eng1", "eng2", "eng3"].forEach((id) => A[id].querySelector("rect").setAttribute("filter", glow > 0.2 ? "url(#glow)" : "none"));
+  show("flash", eout(seg(t, C.flash_in, C.flash_in + 0.6)), 20);
+  show("xip", eout(seg(t, C.flash_in + 0.5, C.flash_in + 1.2)));
+  $("xipline").setAttribute("stroke-dashoffset", (-t * 40).toFixed(1));
+  show("rl2", eout(seg(t, C.flash_in + 1.2, C.flash_in + 1.8)), 12);
+  show("host", eout(seg(t, C.host_in, C.host_in + 0.6)), 14);
+  show("uart", eout(seg(t, C.host_in + 0.4, C.host_in + 0.9)));
+  // camera push towards the host before the cut to the console
+  const k = ease(seg(t, 36.0, C.to_gui + 0.6));
+  s.style.transformOrigin = "960px 540px";
+  s.style.transform = `scale(${(1 + 0.06 * k).toFixed(4)})`;
+  s.style.filter = t > C.to_gui - 0.3 ? `blur(${(6 * seg(t, C.to_gui - 0.3, C.to_gui + 0.3)).toFixed(1)}px)` : "none";
+}
+
+// ------------------------------------------------------------- GUI shots
+function frameAt(clip, ct) {
+  const fr = CLIPS[clip].frames; let lo = 0, hi = fr.length - 1;
+  if (ct <= fr[0].t) return fr[0].f;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (fr[m].t <= ct) lo = m; else hi = m - 1; }
+  return fr[lo].f;
+}
+function mapTime(keys, t) { // [[shotT, clipT], ...] piecewise linear
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) if (t <= keys[i][0]) { const k = (t - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]); return lerp(keys[i - 1][1], keys[i][1], k); }
+  return keys[keys.length - 1][1];
+}
+const R = (src, name) => { const m = src.marks.find((x) => x.name === name); if (!m) throw new Error("no mark " + name); return m.r; };
+const FULL = { x: 0, y: 0, w: 1920, h: 1080 };
+function union(a, b) { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; }
+function pad(r, p) { return { x: r.x - p, y: r.y - p, w: r.w + 2 * p, h: r.h + 2 * p }; }
+function camFor(r, maxZ = 2.4) {
+  const z = clamp(Math.min(1920 / r.w, 1080 / r.h), 1, maxZ);
+  return { cx: r.x + r.w / 2, cy: r.y + r.h / 2, z };
+}
+function camLerp(a, b, k) { return { cx: lerp(a.cx, b.cx, k), cy: lerp(a.cy, b.cy, k), z: Math.exp(lerp(Math.log(a.z), Math.log(b.z), k)) }; }
+function camTrack(keys, t) { // [[t, rect, maxZ?], ...] with eased moves over 0.9 s before each key
+  let cam = camFor(keys[0][1], keys[0][2]);
+  for (let i = 1; i < keys.length; i++) { const k = ease(seg(t, keys[i][0] - 0.9, keys[i][0])); if (k <= 0) break; cam = camLerp(cam, camFor(keys[i][1], keys[i][2]), k); }
+  return cam;
+}
+function rectTrack(keys, t) { // [[t, rect|null, kicker, text, bad], ...] -> {r, a, k, txt, bad}
+  let cur = null;
+  for (const kf of keys) if (t >= kf[0]) cur = kf;
+  if (!cur || !cur[1]) return null;
+  const i = keys.indexOf(cur), prev = keys[i - 1];
+  let r = cur[1];
+  if (prev && prev[1]) { const k = ease(seg(t, cur[0], cur[0] + 0.5)); r = { x: lerp(prev[1].x, r.x, k), y: lerp(prev[1].y, r.y, k), w: lerp(prev[1].w, r.w, k), h: lerp(prev[1].h, r.h, k) }; }
+  const a = prev && prev[1] ? 1 : eout(seg(t, cur[0], cur[0] + 0.45));
+  const end = keys[i + 1] && !keys[i + 1][1] ? keys[i + 1][0] : Infinity;
+  const out = end === Infinity ? 0 : seg(t, end, end + 0.4);
+  return { r, a: a * (1 - out), k: cur[2], txt: cur[3], bad: cur[4], t0: cur[0] };
+}
+
+let SHOTS;
+function buildShots() {
+  const C = TL.cues, S = STILLS, aes = CLIPS.aes, ecc = CLIPS.ecc, st = CLIPS.selftest;
+  const top = { marks: S.ov_top }, cold = { marks: S.ov_low_cold }, warm = { marks: S.ov_low_warm };
+  const M = (clip, name) => clip.marks.find((x) => x.name === name).t;
+  SHOTS = [
+    { t0: 39.6, t1: 55.3, img: () => "src/ov_top.png",
+      lower: [40.6, 54.9, "LIVE DEVICE OVERVIEW", "Boot timing measured on the board"],
+      cam: [[40, FULL], [43.4, pad(R(top, "topdevice"), 60), 2.2], [45.6, FULL], [47.0, pad(union(R(top, "bigtime"), R(top, "timeline")), 50)], [51.0, pad(union(R(top, "timeline"), R(top, "stages")), 30)]],
+      focus: [[42.6, pad(R(top, "topdevice"), 8), "READ LIVE", "Version, keyring, UID, where the code runs"], [45.2, null],
+              [C.boot_focus, pad(R(top, "bigtime"), 10), "BOOT LOADER START TO CONSOLE READY", "105.3 ms"],
+              [C.hsm_focus, pad(R(top, "hsmrow"), 6), "HSM FIRMWARE, LOADED FIRST", "77.4 ms of the boot"], [54.7, null]] },
+    { t0: 55.3, t1: 58.7, img: () => "src/ov_top.png",
+      lower: [55.6, 68.7, "EXECUTE IN PLACE", "Code runs from OSPI flash, cached by RL2"],
+      cam: [[55.3, pad(R(top, "ovhead"), 40)], [56.4, pad(R(top, "xipline"), 60), 2.3]],
+      focus: [[C.xip_focus, pad(R(top, "xipline"), 6), "CODE ADDRESS", "0x6010 FEEA in the flash window"], [58.5, null]] },
+    { t0: 58.7, t1: 64.9, img: (t) => (t < C.rl2_cold - 0.3 ? "src/ov_low_warm.png" : "src/ov_low_cold.png"),
+      cam: [[58.7, pad(R(warm, "mempanel"), 20)], [59.6, pad(R(cold, "totals"), 40), 2.4], [C.rl2_cold, pad(R(cold, "rl2panel"), 30), 2.2]],
+      focus: [[C.flash_focus, pad(R(cold, "flashbar"), 6), "FLASH WINDOW USED", "26% of 1 MB"], [61.2, null],
+              [C.rl2_cold + 0.3, pad(R(cold, "rl2since"), 6), "JUST AFTER BOOT", "Cold cache"], [64.7, null]] },
+    { t0: 64.9, t1: 68.9, img: () => "src/ov_low_warm.png",
+      cam: [[64.9, pad(R(warm, "rl2panel"), 30), 2.2], [65.8, pad(R(warm, "rl2interval"), 70), 2.4]],
+      focus: [[C.rl2_warm + 0.2, pad(R(warm, "rl2interval"), 6), "DURING THE SELF-TEST", "95.9% of fetches served from RL2"], [68.7, null]] },
+    { t0: 68.9, t1: 79.0, img: (t) => "src/aes/" + frameAt("aes", mapTime([[68.9, 0.3], [73.9, M(aes, "runbtn") + 0.1], [74.5, M(aes, "result") + 0.05]], t)),
+      lower: [69.4, 78.6, "VERIFIED CRYPTOGRAPHY", "AES-GCM computed by the HSM"],
+      cam: [[68.9, pad(R(aes, "form"), 40)], [70.2, pad(R(aes, "fields"), 30)], [74.4, pad(union(R(aes, "out"), R(aes, "tag")), 60), 2.0]],
+      focus: [[C.aes_out, pad(R(aes, "out"), 4), "CIPHERTEXT", "0388dace 60b6a392 f328c2b9 71b2fe78"],
+              [C.aes_tag, pad(R(aes, "tag"), 4), "TAG", "ab6e47d4 2cec13bd f53a67b2 1257bddf"], [78.6, null]] },
+    { t0: 79.0, t1: 93.4, img: (t) => "src/ecc/" + frameAt("ecc", mapTime([[79.0, 0.5], [81.4, M(ecc, "genresult") + 0.05], [84.2, M(ecc, "signform")], [86.4, M(ecc, "sigresult") + 0.05], [87.0, M(ecc, "sigresult") + 0.6], [87.6, M(ecc, "verifyform")], [88.4, M(ecc, "verify_ok") + 0.05], [89.6, M(ecc, "verify_ok") + 0.9], [91.4, M(ecc, "verify_no") + 0.05]], t)),
+      lower: [79.4, 93.0, "KEYS INSIDE THE HSM", "ECDSA P-256 sign and verify"],
+      cam: [[79.0, pad(union(R(ecc, "gencmd"), R(ecc, "genresult")), 40)], [81.8, pad(R(ecc, "keychip"), 160), 2.0], [84.2, pad(union(R(ecc, "signform"), R(ecc, "sigresult")), 40)],
+            [87.6, pad(union(R(ecc, "verifyform"), R(ecc, "verify_ok")), 40)], [89.8, pad(union(R(ecc, "hashfield"), R(ecc, "verify_no")), 50), 1.6]],
+      focus: [[C.ecc_key, pad(R(ecc, "keychip"), 6), "KEY CREATED IN THE HSM", "Used by its ID"], [83.6, null],
+              [C.ecc_sign, pad(R(ecc, "sigresult"), 4), "SIGNED BY THE HSM", "ECDSA P-256, DER"], [87.3, null],
+              [C.ecc_ok, pad(R(ecc, "verify_ok"), 4), "VERIFIED", "valid: yes"], [89.4, null],
+              [C.ecc_edit, pad(R(ecc, "hashfield"), 4), "ONE BIT CHANGED", "...15ad  to  ...15ae"],
+              [C.ecc_no, pad(R(ecc, "verify_no"), 4), "REJECTED", "valid: no", true], [93.2, null]] },
+    { t0: 93.4, t1: 112.0, img: (t) => "src/selftest/" + frameAt("selftest", mapTime([[93.4, 0], [94.4, 0.6], [109.4, M(st, "tally_done") + 0.05]], t)),
+      lower: [93.8, 111.7, "SELF-TEST", "Known-answer and round-trip checks"],
+      badge: [94.6, 109.4, "Time-lapse 1.4x"],
+      cam: [[93.4, pad(union(R(st, "runbtn"), R(st, "matrix")), 60)], [95.4, pad(union(R(st, "tally"), R(st, "matrix")), 40), 1.75]],
+      focus: [[C.st_done, pad(R(st, "tally_done"), 6), "FRESH BOOT", "108 passed, 0 failed, 20 s"], [111.8, null]] },
+  ];
+}
+
+const loaded = new Map();
+async function setImg(id, src) {
+  const im = $(id);
+  if (im.dataset.src !== src) { im.dataset.src = src; im.src = src; }
+  if (!im.complete || !im.naturalWidth) await im.decode().catch(() => {});
+}
+function renderGuiShot(t) {
+  const shot = SHOTS.find((s) => t >= s.t0 && t < s.t1);
+  return shot;
+}
+
+// ------------------------------------------------------------- payoff tiles
+function tileBg(elm, src, r, tw, th) {
+  const sc = tw / r.w;
+  elm.style.width = tw + "px"; elm.style.height = th + "px";
+  elm.style.backgroundImage = `url(${src})`;
+  elm.style.backgroundSize = `${1920 * sc}px ${1080 * sc}px`;
+  elm.style.backgroundPosition = `${-(r.x + r.w / 2) * sc + tw / 2}px ${-(r.y + r.h / 2) * sc + th / 2}px`;
+}
+
+// ------------------------------------------------------------- main render
+window.init = async function (tl, clips, stills) {
+  TL = tl; CLIPS = clips; STILLS = stills;
+  buildArch(); buildShots();
+  const ecc = CLIPS.ecc, aes = CLIPS.aes, st = CLIPS.selftest;
+  // payoff tiles from the real footage
+  const MK = (clip, name) => clip.marks.find((x) => x.name === name).t;
+  const left = (r, w) => ({ x: r.x - 10, y: r.y, w, h: r.h });
+  tileBg($("t1"), "src/ecc/" + frameAt("ecc", MK(ecc, "genresult") + 0.05), left(R(ecc, "genresult"), 560), 520, 300);
+  tileBg($("t2"), "src/aes/" + frameAt("aes", MK(aes, "tag") + 0.05), left(R(aes, "result"), 560), 520, 300);
+  tileBg($("t3"), "src/ecc/" + frameAt("ecc", MK(ecc, "verify_no") + 0.05), left(R(ecc, "verify_no"), 460), 520, 300);
+  await document.fonts.ready;
+  // preload payoff tiles and stills
+  for (const src of ["src/ov_top.png", "src/ov_low_cold.png", "src/ov_low_warm.png"]) { const i = new Image(); i.src = src; await i.decode(); }
+  return true;
+};
+
+window.render = async function (t) {
+  const C = TL.cues;
+  // background
+  const bgA = t < 0.3 ? 0 : 1;
+  drawBackground(t, clamp(seg(t, 0, 2.0)) * (1 - 0.35 * seg(t, 39, 40.5)));
+  // hook
+  const hookA = 1 - seg(t, C.title - 0.6, C.title + 0.2);
+  const chipGlow = eout(seg(t, 6.6, 9.0));
+  drawHook(t, t < C.title + 0.3 ? 1 : 0, chipGlow);
+  $("hookc").style.opacity = (1 - seg(t, 14.4, 15.4)).toFixed(3);
+  $("hookc").style.filter = t > C.title - 0.2 ? `blur(${(4 * seg(t, C.title - 0.2, C.title + 0.6)).toFixed(1)}px)` : "none";
+  const h1a = fadeIO(t, 1.5, 6.4, 0.6) * hookA, h2a = fadeIO(t, 6.3, C.title - 0.2, 0.6);
+  for (const [id, a, t0] of [["h1", h1a, 1.5], ["h2", h2a, 6.3]]) {
+    const e = $(id); e.style.opacity = a.toFixed(3);
+    const k = eout(seg(t, t0, t0 + 0.9)); e.style.transform = `translateY(${(1 - k) * 24}px)`; e.style.filter = `blur(${((1 - k) * 8).toFixed(1)}px)`;
+  }
+  // title
+  const ta = fadeIO(t, C.title, 15.2, 0.7);
+  const tk = eout(seg(t, C.title, C.title + 1.2));
+  $("title").style.opacity = ta.toFixed(3);
+  $("title").style.transform = `scale(${(1.08 - 0.08 * tk).toFixed(4)})`;
+  $("title").style.letterSpacing = `${((1 - tk) * 0.04).toFixed(3)}em`;
+  // architecture
+  const archA = seg(t, 14.9, 15.5) * (1 - seg(t, C.to_gui - 0.2, C.to_gui + 0.35));
+  renderArch(t, archA);
+  // GUI window
+  const shot = renderGuiShot(t);
+  const winA = shot ? seg(t, C.to_gui + 0.15, C.to_gui + 0.75) * (1 - seg(t, 111.6, 112.3)) : 0;
+  $("win").style.opacity = winA.toFixed(3);
+  $("refcard").style.opacity = 0; $("lower").style.opacity = 0; $("badge").style.opacity = 0; $("co").style.opacity = 0; $("focus").style.opacity = 0;
+  if (shot && winA > 0) {
+    const winK = eout(seg(t, C.to_gui + 0.1, C.to_gui + 1.0));
+    $("win").style.transform = `scale(${(0.82 + 0.18 * winK).toFixed(4)})`;
+    await setImg("gui", shot.img(t));
+    const cam = camTrack(shot.cam, t);
+    let tx = 960 - cam.cx * cam.z, ty = 540 - cam.cy * cam.z;
+    tx = clamp(tx, 1920 - 1920 * cam.z, 0); ty = clamp(ty, 1080 - 1080 * cam.z, 0);
+    $("content").style.transform = `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${cam.z.toFixed(4)})`;
+    // cross-fade between shots of different sources
+    const f = shot.focus ? rectTrack(shot.focus, t) : null;
+    if (f && f.a > 0.01) {
+      const r = { x: tx + f.r.x * cam.z, y: ty + f.r.y * cam.z, w: f.r.w * cam.z, h: f.r.h * cam.z };
+      const fe = $("focus"); fe.className = f.bad ? "bad" : "";
+      Object.assign(fe.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px", opacity: f.a.toFixed(3) });
+      const co = $("co"); co.className = "callout" + (f.bad ? " bad" : "");
+      $("cok").textContent = f.k; $("cot").innerHTML = /^[0-9a-f. ]+$|0x|\.\.\./.test(f.txt) ? `<span class="v">${f.txt}</span>` : f.txt;
+      const cw = co.offsetWidth, ch = co.offsetHeight;
+      let cx = r.x, cy = r.y + r.h + 18;
+      if (cy + ch > 1040) cy = r.y - ch - 18;
+      if (cy < 10) cy = r.y + 14;
+      cx = clamp(cx, 20, 1900 - cw);
+      const ck = eout(seg(t, f.t0 + 0.15, f.t0 + 0.6));
+      co.style.left = cx + "px"; co.style.top = (cy + (1 - ck) * 10) + "px"; co.style.opacity = (f.a * ck).toFixed(3);
+    }
+    if (shot.lower) {
+      const [a0, a1, k, txt] = shot.lower; const la = fadeIO(t, a0, a1, 0.5);
+      $("lk").textContent = k; $("lt").textContent = txt; $("lower").style.opacity = (la * winA).toFixed(3);
+      $("lower").style.transform = `translateX(${((1 - eout(seg(t, a0, a0 + 0.6))) * -24).toFixed(1)}px)`;
+    } else {
+      // keep the previous shot's lower third through same-topic shots
+      const prev = SHOTS.filter((s) => s.lower && s.t0 <= t && s.lower[1] > t).pop();
+      if (prev) { const [a0, a1, k, txt] = prev.lower; $("lk").textContent = k; $("lt").textContent = txt; $("lower").style.opacity = (fadeIO(t, a0, a1, 0.5) * winA).toFixed(3); $("lower").style.transform = "none"; }
+    }
+    if (shot.badge) { const [b0, b1, txt] = shot.badge; $("bt").textContent = txt; $("badge").style.opacity = fadeIO(t, b0, b1, 0.4).toFixed(3); }
+    // published vector card for AES
+    if (t > C.aes_ref - 0.2 && t < 78.8) {
+      $("refcard").style.opacity = fadeIO(t, C.aes_ref, 78.7, 0.5).toFixed(3);
+      $("ok1").style.opacity = eout(seg(t, C.aes_out + 0.3, C.aes_out + 0.6)); $("ok2").style.opacity = eout(seg(t, C.aes_tag + 0.3, C.aes_tag + 0.6));
+    }
+  }
+  // payoff
+  const pA = fadeIO(t, C.pay_in, C.close_in + 0.2, 0.6);
+  $("payoff").style.opacity = pA.toFixed(3);
+  if (pA > 0) {
+    const pos = [[150, 330], [700, 330], [1250, 330]];
+    ["t1", "t2", "t3"].forEach((id, i) => {
+      const k = eout(seg(t, C.pay[i] - 0.3, C.pay[i] + 0.5)), e = $(id);
+      e.style.left = pos[i][0] + "px"; e.style.top = (pos[i][1] + (1 - k) * 40 - 8 * Math.sin((t - C.pay[i]) * 0.6)) + "px"; e.style.opacity = k.toFixed(3);
+      const lb = $("p" + (i + 1)); lb.style.left = pos[i][0] + "px"; lb.style.width = "520px"; lb.style.top = (pos[i][1] + 340) + "px"; lb.style.opacity = eout(seg(t, C.pay[i] + 0.1, C.pay[i] + 0.7)).toFixed(3);
+    });
+  }
+  // close
+  const cA = seg(t, C.close_in, C.close_in + 0.9);
+  $("close").style.opacity = cA.toFixed(3);
+  $("close").style.transform = `scale(${(1.04 - 0.04 * eout(seg(t, C.close_in, C.close_in + 2.5))).toFixed(4)})`;
+  $("stmt").style.opacity = eout(seg(t, 121.2, 122.0)).toFixed(3);
+  $("facts").style.opacity = eout(seg(t, 122.4, 123.2)).toFixed(3);
+  // grade
+  $("fade").style.opacity = Math.max(1 - seg(t, 0, 0.8), seg(t, C.fade, TL.duration - 0.2)).toFixed(3);
+  return true;
+};
+</script></body></html>
