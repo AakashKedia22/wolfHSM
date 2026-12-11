@@ -549,6 +549,7 @@ Make variables:
 | `WH_EXTRA_DEFINES` | TIFS | empty | Extra defines for experiments, e.g. `-DWOLF_CRYPTO_CB_ONLY_ECC`. |
 | `WOLFHSM_TEST` | client | `smoke` | `smoke` (client smoke test only), `suite` (full test suite), `shepersist` (smoke test plus the two-boot SHE key persistence check, see Smoke test) or `autosar` (AUTOSAR Crypto Driver test table, see AUTOSAR Crypto Driver). |
 | `WH_CLIENT_EXTRA_DEFINES` | client | empty | Extra defines for the client build, e.g. the keyring test switches and `WH_AM26XX_AUTOSAR_CLEAN` (see Debug aids). |
+| `WH_BLOBSTORE` | client | `ospi` | Flash backend of the R5F keyring store. `ospi`: MCU+ SDK OSPI driver, switches the flash to 1S; needs `CONFIG_OSPI0`; code must not run from the flash. `flsopskd`: FSS FOTA engine (FLSOPSKD), keeps the protocol the SBL set up (8D, PHY), never touches the OSPI controller, 4 KB erases; for XIP applications, build without the OSPI0 SysConfig instance. See Keyring store on the FOTA engine. |
 
 Gotchas:
 
@@ -567,6 +568,49 @@ Gotchas:
 - Do not run the `clean` target of a TIFS example or of the stock HSMRt. It
   writes an old image into the MCU+ SDK `hsmRtImg.h`. The port's HSMRt `clean`
   does not.
+
+### Keyring store on the FOTA engine (`WH_BLOBSTORE=flsopskd`)
+
+For an application that executes in place from the OSPI flash (8D, PHY, RL2)
+the R5F must not reconfigure the OSPI controller. With `WH_BLOBSTORE=flsopskd`
+`mcu/wh_am26xx_blobstore.c` reads the store through the memory map and erases
+(4 KB, opcode 0x21) and programs (256 byte pages) it through the FSS FOTA
+engine (`drivers/flsopskd`, TI 8051 firmware), which shares the bus with XIP.
+The HSM keeps reading the store through the memory map.
+
+Measured on the AM263Px LaunchPad (IS25LX256, 8D 133 MHz, PHY):
+
+- Erase and program are correct (4 KB granularity, pages verified).
+- The flash reads while it erases in another 8 MB bank. Erasing 0xFEF000
+  (bank 1), reads at 0x100000 and 0x7FF000 were never wrong (140k samples, no
+  stall over 25 us); reads at 0x801000, 0xF00000 and 0xFE0000 returned
+  garbage for about 150 ms. Keep the store (0xFE0000, bank 1) and the code
+  (0x100000, bank 0) in different banks.
+- The engine firmware polls the flash status about every 656 ms and takes 1
+  to 8 polls (0.66 to 5.25 s) per 4 KB erase in 8D, although the flash is busy
+  for well under a second. The driver timeout
+  (`WH_AM26XX_FLSOPSKD_TIMEOUT_US`, 10 s) must stay above that: on a
+  timeout the engine is still running when the next request is written, which
+  corrupted the store in testing.
+- The wolfHSM suite (35 passed, 44 skipped, 0 failed) passes with the code in
+  RAM and with the code in flash (XIP, L1 cache and RL2), with the keyring
+  persisted and loaded back by the HSM across power-on resets.
+
+The OSPI SBL loads the HSMRt before it opens the flash, so at HSMRt init OSPI
+is not in DAC mode yet. The HSM then retries the keyring load once, at the
+first client request (`wh_Am26xx_KeyLoadRetry()`, a pre-request hook of the
+server transport), and refuses a keyring export until a load could read the
+flash, so an empty NVM never replaces the stored keyring.
+
+Debug switches (`WH_CLIENT_EXTRA_DEFINES`): `-DWH_AM26XX_BLOBSTORE_DEBUG` logs
+each erase/write with its time, `-DWH_AM26XX_FLSOPSKD_GEOM_PROBE` and
+`-DWH_AM26XX_FLSOPSKD_RWW_PROBE` run the erase-granularity and read-while-erase
+checks in the scratch area at 0x1800000-0x1820FFF (code in RAM only).
+
+Note on the `ospi` backend: its 0xD8 erase is a 128 KB block erase on the
+IS25LX256, so a commit to one copy also erases the other (0xFE0000 and
+0xFF0000 share a block); the A/B protection against an interrupted commit does
+not hold on that flash.
 
 ## Running and tests
 

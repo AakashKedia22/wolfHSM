@@ -76,6 +76,18 @@ WH_WOLFCRYPT_FILES := \
 
 # RSA (default off): must match the HSM build's WH_RSA
 # (tifs/wolfhsm_hsmrt.mak, config/user_settings_common.h)
+# Flash backend of the R5F keyring store (wh_am26xx_blobstore.c):
+#   ospi     - MCU+ SDK OSPI driver, switches the flash to 1S (needs CONFIG_OSPI0,
+#              code must not run from the flash)
+#   flsopskd - FSS FOTA engine (FLSOPSKD), keeps the protocol the SBL set up (8D,
+#              PHY) and never touches the OSPI controller: XIP safe, no CONFIG_OSPI0
+WH_BLOBSTORE ?= ospi
+ifeq ($(WH_BLOBSTORE),flsopskd)
+DEFINES_common += -DWH_AM26XX_BLOBSTORE_FLSOPSKD
+else ifneq ($(WH_BLOBSTORE),ospi)
+$(error WH_BLOBSTORE must be ospi or flsopskd)
+endif
+
 WH_RSA ?= no
 
 # AutoSAR SHE: must match the HSM build's WH_SHE. The suite needs the
