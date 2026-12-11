@@ -69,10 +69,15 @@ typedef struct {
     uint8_t                         WH_PAD[7];
 } whAm26xxServerChannel;
 
+/* Optional hook, called with preRequestArg before each request is handled */
+typedef void (*whAm26xxServerPreRequestCb)(void* arg);
+
 typedef struct {
-    whAm26xxServerChannel* channels;
-    uint32_t               channelCount;
-    uint8_t                WH_PAD[4];
+    whAm26xxServerChannel*     channels;
+    uint32_t                   channelCount;
+    uint8_t                    WH_PAD[4];
+    whAm26xxServerPreRequestCb preRequest;    /* NULL: none */
+    void*                      preRequestArg;
 } whAm26xxServer;
 
 /* Registers wolfHSM as the HSM_WOLFHSM_SVC_ID_WOLFHSM wolfHSM service. Call

@@ -45,6 +45,7 @@
 #include "wh_am26xx_hsmrt.h"
 #include "wh_am26xx_devkey.h"
 #include "wh_am26xx_keyring.h"
+#include "wh_am26xx_keyload.h"
 
 #define KR_MAGIC    0x524B4857u /* 'WHKR' */
 #define KR_VERSION  1u
@@ -149,6 +150,19 @@ int wh_Am26xx_KeyringExport(whServerContext* server, uint32_t* size,
         (server->crypto == NULL) || (size == NULL) || (seq == NULL) ||
         (objects == NULL) || (generation == NULL)) {
         return WH_ERROR_BADARGS;
+    }
+
+    /* The NVM holds the stored keyring only after a load attempt that could
+     * read the flash. An export before that would be a copy without the
+     * stored keys and, as the newest copy, would replace them. */
+    {
+        uint32_t st, sq, ld, fl;
+
+        wh_Am26xx_KeyLoadGetStatus(&st, &sq, &ld, &fl);
+        if ((st == WH_AM26XX_KEYLOAD_NOT_RUN) ||
+            (st == WH_AM26XX_KEYLOAD_NO_DAC)) {
+            return WH_ERROR_NOTREADY;
+        }
     }
 
     /* Plaintext: every object, metadata then data */

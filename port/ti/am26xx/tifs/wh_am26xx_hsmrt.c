@@ -313,6 +313,12 @@ static int _NvmInit(void)
     return wh_Nvm_Init(g_nvm, g_nvmCfg);
 }
 
+/* OSPI SBL: no DAC at HSMRt init, the keyring loads at the first request */
+static void _KeyLoadRetry(void* arg)
+{
+    wh_Am26xx_KeyLoadRetry((whServerContext*)arg);
+}
+
 int32_t HsmServer_wolfHsmInit(void)
 {
     uint32_t i;
@@ -386,8 +392,10 @@ int32_t HsmServer_wolfHsmInit(void)
     }
 
     if (rc == 0) {
-        g_am26xx->channels     = g_channels;
-        g_am26xx->channelCount = CHANNEL_COUNT;
+        g_am26xx->channels      = g_channels;
+        g_am26xx->channelCount  = CHANNEL_COUNT;
+        g_am26xx->preRequest    = _KeyLoadRetry;
+        g_am26xx->preRequestArg = &g_server[0];
         rc                     = wh_Am26xx_ServerRegister(g_am26xx);
     }
 

@@ -150,6 +150,20 @@ int wh_Am26xx_KeyLoadFromFlash(whServerContext* server)
     return 0;
 }
 
+void wh_Am26xx_KeyLoadRetry(whServerContext* server)
+{
+    static int retried = 0;
+
+    if (retried != 0) {
+        return;
+    }
+    retried = 1;
+    if ((g_state == WH_AM26XX_KEYLOAD_NOT_RUN) ||
+        (g_state == WH_AM26XX_KEYLOAD_NO_DAC)) {
+        (void)wh_Am26xx_KeyLoadFromFlash(server);
+    }
+}
+
 void wh_Am26xx_KeyLoadGetStatus(uint32_t* state, uint32_t* seq,
                                 uint32_t* loaded, uint32_t* failed)
 {

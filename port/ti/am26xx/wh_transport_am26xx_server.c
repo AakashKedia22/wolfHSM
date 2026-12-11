@@ -215,6 +215,9 @@ int32_t wh_Am26xx_ServerWolfHsmSvc(uint8_t remoteCoreId, uint8_t remoteClientId,
         (void)wh_Server_SetConnected(channel->server, WH_COMM_CONNECTED);
     }
 
+    if (am26xx->preRequest != NULL) {
+        am26xx->preRequest(am26xx->preRequestArg);
+    }
     rc = wh_Server_HandleRequestMessage(channel->server);
 
     t->haveReq = 0;

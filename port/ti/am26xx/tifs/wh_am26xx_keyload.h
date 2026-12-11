@@ -48,6 +48,12 @@
  * DAC mode (see the status). */
 int wh_Am26xx_KeyLoadFromFlash(whServerContext* server);
 
+/* Second chance for a load that found OSPI not in DAC mode at HSMRt init:
+ * the OSPI SBL loads the HSMRt before it opens the flash. Call before each
+ * client request; only the first call does anything, so the load still
+ * happens before a client can change the NVM. */
+void wh_Am26xx_KeyLoadRetry(whServerContext* server);
+
 /* Status of the last load: WH_AM26XX_KEYLOAD_*, the store copy's sequence
  * number, the NVM objects loaded and the entries refused */
 void wh_Am26xx_KeyLoadGetStatus(uint32_t* state, uint32_t* seq,
