@@ -39,6 +39,7 @@ WH_PORT_FILES := \
 	wh_am26xx_blobstore_fmt.c \
 	wh_am26xx_blobstore.c \
 	wh_am26xx_client_test.c \
+	wh_am26xx_console.c \
 
 # wolfHSM core (server sources compile to nothing without
 # WOLFHSM_CFG_ENABLE_SERVER, so leave them out of the smoke build)
@@ -84,6 +85,8 @@ WH_SHE ?= yes
 ifeq ($(WOLFHSM_TEST),suite)
 WH_SHE_TEST ?= yes
 else ifeq ($(WOLFHSM_TEST),autosar)
+WH_SHE_TEST ?= yes
+else ifeq ($(WOLFHSM_TEST),console)
 WH_SHE_TEST ?= yes
 else ifeq ($(WOLFHSM_TEST),shepersist)
 WH_SHE_TEST ?= yes
@@ -272,4 +275,11 @@ $(AUTOSAR_TEST_FILES:%.c=%.obj): CFLAGS += -Wno-error
 # Own linker script: bigger OCRAM, heap and stack
 LNK_FILES_common = $(WH_AM26XX_PATH)/mcu/linker_wh_test.cmd
 
+endif
+
+ifeq ($(WOLFHSM_TEST),console)
+# UART command console (wh_am26xx_console.c) for the host CLI/GUI in
+# port/ti/am26xx/tools. Own linker script: heap and stack for ECC.
+DEFINES_common += -DWH_AM26XX_CONSOLE
+LNK_FILES_common = $(WH_AM26XX_PATH)/mcu/linker_wh_test.cmd
 endif

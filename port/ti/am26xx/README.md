@@ -547,7 +547,7 @@ Make variables:
 | `WH_HSMRT_HEAP_SIZE` | TIFS | `2048` | HSMRt malloc heap. |
 | `WH_LIB_OPT` | TIFS | `-Oz` | Optimisation for the wolfCrypt, wolfHSM and TI port objects. |
 | `WH_EXTRA_DEFINES` | TIFS | empty | Extra defines for experiments, e.g. `-DWOLF_CRYPTO_CB_ONLY_ECC`. |
-| `WOLFHSM_TEST` | client | `smoke` | `smoke` (client smoke test only), `suite` (full test suite), `shepersist` (smoke test plus the two-boot SHE key persistence check, see Smoke test) or `autosar` (AUTOSAR Crypto Driver test table, see AUTOSAR Crypto Driver). |
+| `WOLFHSM_TEST` | client | `smoke` | `smoke` (client smoke test only), `suite` (full test suite), `shepersist` (smoke test plus the two-boot SHE key persistence check, see Smoke test), `autosar` (AUTOSAR Crypto Driver test table, see AUTOSAR Crypto Driver) or `console` (UART command console for the host CLI/GUI, see UART console and GUI). |
 | `WH_CLIENT_EXTRA_DEFINES` | client | empty | Extra defines for the client build, e.g. the keyring test switches and `WH_AM26XX_AUTOSAR_CLEAN` (see Debug aids). |
 
 Gotchas:
@@ -567,6 +567,104 @@ Gotchas:
 - Do not run the `clean` target of a TIFS example or of the stock HSMRt. It
   writes an old image into the MCU+ SDK `hsmRtImg.h`. The port's HSMRt `clean`
   does not.
+
+### UART console and GUI (`WOLFHSM_TEST=console`)
+
+`mcu/wh_am26xx_console.c` turns the client app into a command console on the
+log UART (115200 8N1, the board's first XDS110 serial port), so every wolfHSM
+feature of the port can be driven from a host. `tools/wh_console.py` is the
+protocol library and CLI; `tools/wh_console_web.py` serves a React UI
+(`tools/web`, built into `tools/web/dist`) on 127.0.0.1 and bridges it to the
+board (Python standard library and pyserial).
+
+Build (with the default OSPI keyring backend the example keeps `CONFIG_OSPI0`;
+the board runs were made with the XIP build of branch
+`port-wolfhsm-test-suite-to-xip`, 8D OSPI SBL with the wolfHSM HSMRt):
+
+```sh
+make WOLFHSM_PATH=<wolfHSM> DEVICE_TYPE=HS WOLFHSM_TEST=console all
+```
+
+`WOLFHSM_TEST=console` sets `WH_SHE_TEST=yes` (the HSM image must match) and
+uses `mcu/linker_wh_test.cmd`.
+
+Run:
+
+```sh
+python3 tools/wh_console_web.py [--port-uart /dev/cu.usbmodemXXXX1] \
+    [--reset-cmd "<shell command that power-cycles the board>"]   # opens the browser
+python3 tools/wh_console.py -p /dev/cu.usbmodemXXXX1 caps | shell | run-all [--persist]
+python3 tools/wh_console.py -p /dev/cu.usbmodemXXXX1 cmd hash sha256 616263
+```
+
+The web UI opens on an Overview: the boot timeline (boot loader stages
+captured from the UART during a reset, plus the application's time to
+ready), R5F flash and RAM use per region from the image's linker map
+(`--map`, checked against the running image), and RL2 cache hits against
+misses since reset and since the last reading. The Commands view lists the commands by feature with forms built from the board's
+command list (`caps`): segmented choices, hex fields with a text mode and a
+byte count, keys as hex or `id:<n>`. Results show hex in 8-digit groups with
+copy buttons, and failures in plain words with the code. Keys created in the
+session collect in a side rail; selecting one puts its ID into the current
+command. Commands that change the HSM NVM or the stored keyring ask for a
+second click. The Self-test view runs `run-all` and lights one cell per check.
+The UART log is a drawer at the bottom. With more than one XDS110 board
+attached, pick the board's UART (the first port of its probe).
+
+Rebuild the UI after changing `tools/web/src` (Node 18 or later):
+`cd tools/web && npm install && npm run build`. `npm run dev` serves it with
+hot reload on port 5173 against a running bridge.
+
+Protocol: request `[<seq>] <command> <args>` per line; response
+`@<seq> OK name=value ... *<crc16>` or `@<seq> ERR rc=<n> msg=<text> *<crc16>`
+(CRC-16/CCITT-FALSE of the line up to ` *`); other lines are log output; the
+board prints `@0 READY ...` after boot. One command at a time (the host waits
+for the response: the UART FIFO is 64 bytes). Lines up to 6144 characters
+(binary arguments up to 2 KB).
+
+Commands (84): system (ping, echo, info, version, uid, devkey, otp-info,
+otp-read, swrev-read, customcb, meminfo), keyring (kr-status, kr-persist), crypto (rng,
+hash SHA-224/256/384/512, hmac, aes CBC/ECB/CTR, aes-gcm, cmac, hkdf,
+cmac-kdf, hkdf-cache, cmac-kdf-cache), ecc (ecc-gen, ecc-gen-export,
+ecc-import, ecc-export, ecc-export-pub, ecc-make-pub, ecc-check-pub, ecc-sign,
+ecc-verify, ecdh, ecdh-cache, x25519-gen, x25519-gen-export, x25519-import,
+x25519-export, x25519-export-pub, x25519-shared, x25519-shared-cache), keys
+(key-cache, key-random, key-export, key-export-pub, key-commit, key-evict,
+key-erase, key-revoke, key-wrap, key-wrap-id, key-unwrap, key-unwrap-cache,
+data-wrap, data-unwrap), nvm (nvm-avail, nvm-list,
+nvm-meta, nvm-read, nvm-add, nvm-destroy, ctr-init/inc/read/reset/destroy),
+she (status, getid, init-rnd, rnd, extend-seed, enc/dec ECB/CBC, mac,
+mac-verify, load-key, load-plain, export-ram, secure-boot; test image:
+set-uid, preprogram, destroy). OTP row write/lock and software revision write
+are not available on purpose (permanent eFuse changes).
+
+`run-all` checks every feature against known-answer vectors (FIPS-197,
+SP 800-38A/B, GCM test case 2, RFC 4231, RFC 4493, RFC 5869, the wolfHSM
+CMAC-KDF vector) or round trips (ECDSA, ECDH/X25519 both sides, key and data
+wrap, NVM objects, counters, SHE RAM key and CMD_LOAD_KEY with the M1-M3 of
+CMD_EXPORT_RAM_KEY), and cleans up after itself (keys evicted, objects and
+counters destroyed, SHE test slots it provisioned removed); the keyring is
+written only with `--persist`. On the LaunchPad (8D OSPI boot, code in RAM):
+108 passed, 0 failed, 4 info after a reset (SW revision 0 not provisioned,
+custom callbacks registered, SHE set-UID once per boot, secure boot reports
+NO_SECURE_BOOT without a BOOT_MAC_KEY), 20 s; with `--persist` the keyring
+commit adds about 5 s.
+
+Every client API function of this build is reachable, except: client
+init/cleanup and comm init/close (done by the app), the key ID get/set
+helpers (used through id:<n>), the request/response halves and the DMA
+variants. SHA, AES, ECDSA and ECDH go through wolfCrypt with the wolfHSM device
+ID, as an application would. Port keys and crypto affinity are not in this
+build.
+
+The console is a development and test image only: an unauthenticated UART
+that can export, revoke and erase keys, with the SHE test build
+(`WH_SHE_TEST=yes`). Never ship it.
+
+Note: a first version of the console's usage-flag parser, which copied each
+token into a local buffer, failed every comparison on the target (TI Arm Clang
+4.0.4, -Os) although the same code passed on the host; the parser now compares
+tokens in place.
 
 ## Running and tests
 

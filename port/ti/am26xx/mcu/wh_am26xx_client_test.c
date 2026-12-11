@@ -1188,7 +1188,15 @@ void wh_Am26xx_ClientTest(HsmClient_t* hsmClient)
     }
     TestResult("init and comm init", rc);
 
-#ifdef WH_AM26XX_AUTOSAR_DEMO
+#if defined(WH_AM26XX_CONSOLE)
+    if (rc == WH_ERROR_OK) {
+        /* UART command console instead of the smoke test steps; never
+         * returns */
+        (void)echoIn;
+        (void)echoOut;
+        (void)echoLen;
+        wh_Am26xx_Console(hsmClient, &gClient);
+#elif defined(WH_AM26XX_AUTOSAR_DEMO)
     if (rc == WH_ERROR_OK) {
         /* AUTOSAR Crypto Driver demo instead of the smoke test steps */
         (void)echoIn;

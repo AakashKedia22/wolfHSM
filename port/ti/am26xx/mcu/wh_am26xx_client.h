@@ -54,6 +54,12 @@ void wh_Am26xx_ClientTest(HsmClient_t* hsmClient);
 int wh_Am26xx_AutosarDemo(HsmClient_t* hsmClient, whClientContext* client);
 #endif
 
+#ifdef WH_AM26XX_CONSOLE
+/* UART command console (WOLFHSM_TEST=console, wh_am26xx_console.c), runs on
+ * the initialized client and never returns */
+void wh_Am26xx_Console(HsmClient_t* hsmClient, whClientContext* client);
+#endif
+
 #ifdef WH_AM26XX_TEST_SUITE
 /* Full wolfHSM test suite (test-refactor): misc and server tests against a
  * local server on the R5F, client tests against the HSM. Returns 0 when all
