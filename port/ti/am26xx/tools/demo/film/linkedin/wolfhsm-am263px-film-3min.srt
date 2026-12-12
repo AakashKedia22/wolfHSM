@@ -1,0 +1,126 @@
+1
+00:00:00,500 --> 00:00:03,817
+108 checks. Zero failures.
+
+2
+00:00:06,920 --> 00:00:11,989
+Every connected device needs one place
+where its secrets stay secret.
+
+3
+00:00:12,680 --> 00:00:18,481
+On the TI AM263Px, that place is built
+into the silicon.
+
+4
+00:00:24,720 --> 00:00:30,645
+Beside the Arm Cortex-R5F application
+cores sits an isolated hardware security
+
+5
+00:00:30,645 --> 00:00:31,577
+module.
+
+6
+00:00:32,400 --> 00:00:38,038
+It runs wolfHSM, with its own crypto
+engines and its own key store.
+
+7
+00:00:39,640 --> 00:00:45,881
+The application sends requests. The HSM
+does the cryptography, and returns
+
+8
+00:00:45,881 --> 00:00:46,956
+results.
+
+9
+00:00:47,680 --> 00:00:54,305
+And the application itself executes in
+place, straight from external OSPI flash.
+
+10
+00:00:56,860 --> 00:01:02,266
+Our console connects over the board's
+UART, and reads the device live.
+
+11
+00:01:02,260 --> 00:01:07,494
+From boot loader to a ready console: 105
+milliseconds.
+
+12
+00:01:09,944 --> 00:01:15,814
+Most of that is the HSM firmware, loaded
+and started before the application.
+
+13
+00:01:18,492 --> 00:01:24,603
+The code runs in place from flash, using
+about a quarter of its 1 MB window.
+
+14
+00:01:28,340 --> 00:01:34,006
+An RL2 cache keeps hot code in on-chip
+RAM. Under load, more than nine in ten
+
+15
+00:01:34,006 --> 00:01:36,614
+fetches never touch the flash.
+
+16
+00:01:41,764 --> 00:01:49,114
+Every result can be checked. AES-GCM,
+computed by the HSM, matches the published
+
+17
+00:01:49,114 --> 00:01:52,546
+test vector: ciphertext, and tag.
+
+18
+00:01:55,564 --> 00:02:00,541
+Keys are created inside the HSM, and used
+by reference.
+
+19
+00:02:02,424 --> 00:02:08,422
+It signs with a P-256 key it holds, and
+the signature verifies.
+
+20
+00:02:11,764 --> 00:02:16,553
+Change a single bit of the message, and
+verification fails.
+
+21
+00:02:19,732 --> 00:02:28,087
+The self-test drives every feature:
+hashing, AES, key derivation, key storage,
+
+22
+00:02:28,087 --> 00:02:31,915
+ECC, key wrapping, NVM, and SHE.
+
+23
+00:02:31,828 --> 00:02:38,049
+More than a hundred checks. No failures.
+About twenty seconds, all executing in
+
+24
+00:02:38,049 --> 00:02:39,788
+place from flash.
+
+25
+00:02:43,138 --> 00:02:49,002
+Keys held in hardware. Results verified
+against published standards. Altered data
+
+26
+00:02:49,002 --> 00:02:50,054
+rejected.
+
+27
+00:02:53,888 --> 00:02:59,885
+wolfHSM on TI AM263Px. Security you can
+verify.

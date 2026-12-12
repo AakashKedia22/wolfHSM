@@ -1,21 +1,82 @@
 [
- ["hook1", "Every connected device needs one place where its secrets stay secret."],
- ["hook2", "On the T I A M two six three P X, that place is built into the silicon."],
- ["arch1", "Beside the Arm Cortex R five F application cores sits an isolated hardware security module."],
- ["arch2", "It runs wolf H S M, with its own crypto engines and its own key store."],
- ["arch3", "The application sends requests. The H S M does the cryptography, and returns results."],
- ["arch4", "And the application itself executes in place, straight from external O S P I flash."],
- ["boot1", "Our console connects over the board's UART, and reads the device live."],
- ["boot2", "From boot loader to a ready console: one hundred and five milliseconds."],
- ["boot3", "Most of that is the H S M firmware, loaded and started before the application."],
- ["mem1", "The code runs in place from flash, using about a quarter of its one megabyte window."],
- ["mem2", "An R L two cache keeps hot code in on-chip RAM. Under load, more than nine in ten fetches never touch the flash."],
- ["aes1", "Every result can be checked. A E S G C M, computed by the H S M, matches the published test vector: ciphertext, and tag."],
- ["ecc1", "Keys are created inside the H S M, and used by reference."],
- ["ecc2", "It signs with a P two fifty six key it holds, and the signature verifies."],
- ["ecc3", "Change a single bit of the message, and verification fails."],
- ["test1", "The self-test drives every feature: hashing, A E S, key derivation, key storage, E C C, key wrapping, N V M, and S H E."],
- ["test2", "More than a hundred checks. No failures. About twenty seconds, all executing in place from flash."],
- ["pay1", "Keys held in hardware. Results verified against published standards. Altered data rejected."],
- ["close1", "wolf H S M on T I A M two six three P X. Security you can verify."]
+ [
+  "cold1",
+  "A hundred and eight checks. Zero failures."
+ ],
+ [
+  "hook1",
+  "Every connected device needs one place where its secrets stay secret."
+ ],
+ [
+  "hook2",
+  "On the T I A M two six three P X, that place is built into the silicon."
+ ],
+ [
+  "arch1",
+  "Beside the Arm Cortex R five F application cores sits an isolated hardware security module."
+ ],
+ [
+  "arch2",
+  "It runs wolf H S M, with its own crypto engines and its own key store."
+ ],
+ [
+  "arch3",
+  "The application sends requests. The H S M does the cryptography, and returns results."
+ ],
+ [
+  "arch4",
+  "And the application itself executes in place, straight from external O S P I flash."
+ ],
+ [
+  "boot1",
+  "Our console connects over the board's UART, and reads the device live."
+ ],
+ [
+  "boot2",
+  "From boot loader to a ready console: one hundred and five milliseconds."
+ ],
+ [
+  "boot3",
+  "Most of that is the H S M firmware, loaded and started before the application."
+ ],
+ [
+  "mem1",
+  "The code runs in place from flash, using about a quarter of its one megabyte window."
+ ],
+ [
+  "mem2",
+  "An R L two cache keeps hot code in on-chip RAM. Under load, more than nine in ten fetches never touch the flash."
+ ],
+ [
+  "aes1",
+  "Every result can be checked. A E S G C M, computed by the H S M, matches the published test vector: ciphertext, and tag."
+ ],
+ [
+  "ecc1",
+  "Keys are created inside the H S M, and used by reference."
+ ],
+ [
+  "ecc2",
+  "It signs with a P two fifty six key it holds, and the signature verifies."
+ ],
+ [
+  "ecc3",
+  "Change a single bit of the message, and verification fails."
+ ],
+ [
+  "test1",
+  "The self-test drives every feature: hashing, A E S, key derivation, key storage, E C C, key wrapping, N V M, and S H E."
+ ],
+ [
+  "test2",
+  "More than a hundred checks. No failures. About twenty seconds, all executing in place from flash."
+ ],
+ [
+  "pay1",
+  "Keys held in hardware. Results verified against published standards. Altered data rejected."
+ ],
+ [
+  "close1",
+  "wolf H S M on T I A M two six three P X. Security you can verify."
+ ]
 ]

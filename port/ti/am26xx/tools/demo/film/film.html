@@ -71,6 +71,20 @@ canvas { position: absolute; inset: 0; }
 #close .facts { font-size: 20px; color: #8fa6bf; margin-top: 26px; letter-spacing: .02em; }
 #close .facts span { color: #d7e7f7; }
 
+/* cold open */
+#cold { position: absolute; inset: 0; background: #03060c; overflow: hidden; }
+#cimg { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; background-repeat: no-repeat; filter: brightness(.5) saturate(.9); }
+#cshade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(3,6,12,.94) 0%, rgba(3,6,12,.7) 48%, rgba(3,6,12,.15) 100%); }
+#ccap { position: absolute; left: 150px; top: 380px; }
+#ccap .k { font-size: 22px; letter-spacing: .3em; color: var(--cyan); font-weight: 500; }
+#ccap .big { font-size: 120px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.02; color: #fff; margin-top: 14px; text-shadow: 0 0 50px rgba(34,211,238,.25); }
+#ccap.bad .k { color: var(--amber); }
+#ccap.bad .big { text-shadow: 0 0 50px rgba(251,191,36,.25); }
+#cend { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+#cend .a { font-size: 76px; font-weight: 600; letter-spacing: -0.03em; color: #fff; }
+#cend .a b { color: var(--cyan); font-weight: 600; }
+#cend .b { font-size: 30px; color: #cfe3f7; margin-top: 14px; }
+#cflash { position: absolute; inset: 0; background: #bff4ff; pointer-events: none; }
 #vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,.55) 100%); }
 #fade { position: absolute; inset: 0; background: #000; pointer-events: none; }
 </style></head>
@@ -121,6 +135,10 @@ canvas { position: absolute; inset: 0; }
   </div>
   <div id="vig"></div>
   <div id="fade"></div>
+  <div id="cold"><div id="cimg"></div><div id="cshade"></div>
+    <div id="ccap"><div class="k" id="cck"></div><div class="big" id="ccb"></div></div>
+    <div id="cend"><div class="a">wolfHSM on the <b>TI AM263Px</b></div><div class="b">Executing in place from OSPI flash</div></div>
+    <div id="cflash"></div></div>
 </div>
 <script>
 // ------------------------------------------------------------------ helpers
@@ -132,7 +150,7 @@ const eout = (k) => 1 - Math.pow(1 - k, 3);
 const seg = (t, a, b) => clamp((t - a) / (b - a));
 const fadeIO = (t, a, b, f = 0.5) => Math.min(seg(t, a, a + f), 1 - seg(t, b - f, b));
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
-let TL, CLIPS, STILLS;
+let TL, CLIPS, STILLS, RT = 0; // RT: real (new) time, for motion that must not freeze during holds
 
 // ------------------------------------------------------------- background
 const bgc = document.createElement("canvas"); bgc.width = 2200; bgc.height = 1300;
@@ -156,7 +174,7 @@ function drawBackground(t, alpha) {
   const c = $("bg").getContext("2d");
   c.globalAlpha = 1; c.fillStyle = "#060b15"; c.fillRect(0, 0, 1920, 1080);
   c.globalAlpha = alpha;
-  c.drawImage(bgc, -120 + Math.sin(t * 0.05) * 60, -110 + Math.cos(t * 0.04) * 40);
+  c.drawImage(bgc, -120 + Math.sin(RT * 0.042) * 60, -110 + Math.cos(RT * 0.034) * 40);
   c.globalAlpha = 1;
 }
 
@@ -206,7 +224,7 @@ function drawHook(t, alpha, chipGlow) {
     c.stroke();
     // pulses travelling to the chip once the trace is drawn
     if (prog >= 1) {
-      const ph = ((t * 0.35 * tr.speed + tr.delay) % 1);
+      const ph = ((RT * 0.3 * tr.speed + tr.delay) % 1);
       const [px, py] = pointAt(tr, tr.L * ph);
       const gr = c.createRadialGradient(px, py, 0, px, py, 14);
       gr.addColorStop(0, "rgba(160,240,255,0.95)"); gr.addColorStop(1, "rgba(34,211,238,0)");
@@ -312,7 +330,7 @@ function renderArch(t, alpha) {
   ["eng1", "eng2", "eng3"].forEach((id) => A[id].querySelector("rect").setAttribute("filter", glow > 0.2 ? "url(#glow)" : "none"));
   show("flash", eout(seg(t, C.flash_in, C.flash_in + 0.6)), 20);
   show("xip", eout(seg(t, C.flash_in + 0.5, C.flash_in + 1.2)));
-  $("xipline").setAttribute("stroke-dashoffset", (-t * 40).toFixed(1));
+  $("xipline").setAttribute("stroke-dashoffset", (-RT * 34).toFixed(1));
   show("rl2", eout(seg(t, C.flash_in + 1.2, C.flash_in + 1.8)), 12);
   show("host", eout(seg(t, C.host_in, C.host_in + 0.6)), 14);
   show("uart", eout(seg(t, C.host_in + 0.4, C.host_in + 0.9)));
@@ -362,8 +380,12 @@ function rectTrack(keys, t) { // [[t, rect|null, kicker, text, bad], ...] -> {r,
   return { r, a: a * (1 - out), k: cur[2], txt: cur[3], bad: cur[4], t0: cur[0] };
 }
 
-let SHOTS;
+let SHOTS, BADGE = "";
+function W(o) { const w = TL.warp; for (let i = 1; i < w.length; i++) { const [n0, o0] = w[i - 1], [n1, o1] = w[i]; if (o1 > o0 && o >= o0 && o <= o1) return n0 + (o - o0) / (o1 - o0) * (n1 - n0); } return w[w.length - 1][0]; }
+function M(n) { const w = TL.warp; if (n <= w[0][0]) return w[0][1]; for (let i = 1; i < w.length; i++) { const [n0, o0] = w[i - 1], [n1, o1] = w[i]; if (n <= n1) return n1 > n0 ? o0 + (n - n0) / (n1 - n0) * (o1 - o0) : o1; } return w[w.length - 1][1]; }
 function buildShots() {
+  { const st = CLIPS.selftest, real = st.marks.find((x) => x.name === "tally_done").t + 0.05 - 0.6, shown = W(109.4) - W(94.4), k = real / shown;
+    BADGE = k >= 1.15 ? `Time-lapse ${k.toFixed(1)}x` : "Real time"; }
   const C = TL.cues, S = STILLS, aes = CLIPS.aes, ecc = CLIPS.ecc, st = CLIPS.selftest;
   const top = { marks: S.ov_top }, cold = { marks: S.ov_low_cold }, warm = { marks: S.ov_low_warm };
   const M = (clip, name) => clip.marks.find((x) => x.name === name).t;
@@ -401,7 +423,7 @@ function buildShots() {
               [C.ecc_no, pad(R(ecc, "verify_no"), 4), "REJECTED", "valid: no", true], [93.2, null]] },
     { t0: 93.4, t1: 112.0, img: (t) => "src/selftest/" + frameAt("selftest", mapTime([[93.4, 0], [94.4, 0.6], [109.4, M(st, "tally_done") + 0.05]], t)),
       lower: [93.8, 111.7, "SELF-TEST", "Known-answer and round-trip checks"],
-      badge: [94.6, 109.4, "Time-lapse 1.4x"],
+      badge: [94.6, 109.4, BADGE],
       cam: [[93.4, pad(union(R(st, "runbtn"), R(st, "matrix")), 60)], [95.4, pad(union(R(st, "tally"), R(st, "matrix")), 40), 1.75]],
       focus: [[C.st_done, pad(R(st, "tally_done"), 6), "FRESH BOOT", "108 passed, 0 failed, 20 s"], [111.8, null]] },
   ];
@@ -438,13 +460,21 @@ window.init = async function (tl, clips, stills) {
   tileBg($("t1"), "src/ecc/" + frameAt("ecc", MK(ecc, "genresult") + 0.05), left(R(ecc, "genresult"), 560), 520, 300);
   tileBg($("t2"), "src/aes/" + frameAt("aes", MK(aes, "tag") + 0.05), left(R(aes, "result"), 560), 520, 300);
   tileBg($("t3"), "src/ecc/" + frameAt("ecc", MK(ecc, "verify_no") + 0.05), left(R(ecc, "verify_no"), 460), 520, 300);
+  const MS = (clip, name) => clip.marks.find((x) => x.name === name).t;
+  const SB = { marks: STILLS.ov_top };
+  COLD = [
+    { src: "src/selftest/" + frameAt("selftest", MS(st, "tally_done") + 0.05), r: R(st, "matrix_done"), z: 1.25, k: "SELF-TEST ON THE BOARD", big: "108 passed.<br>0 failed." },
+    { src: "src/ov_top.png", r: R(SB, "bigtime"), z: 1.6, k: "BOOT LOADER TO CONSOLE READY", big: "105.3 ms" },
+    { src: "src/ecc/" + frameAt("ecc", MS(ecc, "verify_no") + 0.05), r: R(ecc, "verify_no"), z: 1.5, k: "ONE BIT CHANGED", big: "Signature<br>rejected.", bad: true },
+    { src: null },
+  ];
   await document.fonts.ready;
   // preload payoff tiles and stills
   for (const src of ["src/ov_top.png", "src/ov_low_cold.png", "src/ov_low_warm.png"]) { const i = new Image(); i.src = src; await i.decode(); }
   return true;
 };
 
-window.render = async function (t) {
+async function renderOld(t) {
   const C = TL.cues;
   // background
   const bgA = t < 0.3 ? 0 : 1;
@@ -532,7 +562,42 @@ window.render = async function (t) {
   $("stmt").style.opacity = eout(seg(t, 121.2, 122.0)).toFixed(3);
   $("facts").style.opacity = eout(seg(t, 122.4, 123.2)).toFixed(3);
   // grade
-  $("fade").style.opacity = Math.max(1 - seg(t, 0, 0.8), seg(t, C.fade, TL.duration - 0.2)).toFixed(3);
+  $("fade").style.opacity = Math.max(1 - seg(t, 0, 0.8), seg(t, C.fade, 127.0 - 0.2)).toFixed(3);
+  return true;
+}
+
+// ------------------------------------------------------------- cold open (new time)
+let COLD;
+function frameRect(elm, src, r, z) { // show src so that rect r is centred right of the caption, zoom z
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  elm.style.backgroundImage = `url(${src})`; elm.style.backgroundSize = "1920px 1080px";
+  elm.style.transform = `translate(${(1260 - cx * z).toFixed(1)}px, ${(540 - cy * z).toFixed(1)}px) scale(${z.toFixed(4)})`;
+}
+function renderCold(T) {
+  const c = TL.cold, b = c.b, out = c.out;
+  $("cold").style.opacity = (1 - seg(T, out, TL.off)).toFixed(3);
+  $("cold").style.display = T > TL.off + 0.05 ? "none" : "block";
+  if (T > TL.off + 0.05) return;
+  const i = T < b[1] ? 0 : T < b[2] ? 1 : T < b[3] ? 2 : 3;
+  const beat = COLD[i], t0 = b[i], t1 = i < 3 ? b[i + 1] : out;
+  const k = seg(T, t0, t1);
+  $("cimg").style.opacity = beat.src ? "1" : "0"; $("cshade").style.opacity = beat.src ? "1" : "0";
+  if (beat.src) frameRect($("cimg"), beat.src, beat.r, beat.z * (1 + 0.06 * k));
+  $("ccap").className = beat.bad ? "bad" : ""; $("ccap").style.opacity = beat.big ? "1" : "0";
+  $("cck").textContent = beat.k || ""; $("ccb").innerHTML = beat.big || "";
+  const ck = eout(seg(T, t0 + 0.04, t0 + 0.4));
+  $("ccap").style.transform = `translateY(${((1 - ck) * 26).toFixed(1)}px)`; $("ccap").style.filter = `blur(${((1 - ck) * 6).toFixed(1)}px)`;
+  $("cend").style.opacity = i === 3 ? eout(seg(T, t0, t0 + 0.35)).toFixed(3) : "0";
+  $("cend").style.transform = `scale(${(1.05 - 0.05 * eout(seg(T, t0, t1))).toFixed(4)})`;
+  $("cflash").style.opacity = (0.55 * Math.max(0, 1 - Math.min(...b.slice(1).map((x) => (T >= x ? (T - x) / 0.16 : 9))))).toFixed(3);
+}
+
+window.render = async function (T) {
+  RT = T;
+  await renderOld(M(T));
+  if (T <= TL.off + 0.05) { const i = T < TL.cold.b[1] ? 0 : T < TL.cold.b[2] ? 1 : T < TL.cold.b[3] ? 2 : 3;
+    if (COLD[i].src) { const im = new Image(); im.src = COLD[i].src; await im.decode().catch(() => {}); } }
+  renderCold(T);
   return true;
 };
 </script></body></html>

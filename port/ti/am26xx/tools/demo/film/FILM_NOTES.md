@@ -20,6 +20,24 @@ All GUI footage was recorded on 2026-12-11 from the real wolfHSM console driving
 
 ## Scene breakdown
 
+Times of the 3-minute cut (the narration lines are unchanged apart from the cold open):
+
+| Time | Scene |
+|---|---|
+| 0:00-0:05 | Cold open: real frames, "108 passed. 0 failed.", "105.3 ms", "Signature rejected.", end card; narration "A hundred and eight checks. Zero failures." |
+| 0:05-0:19 | Hook, from the start of the story |
+| 0:19-0:24 | Title |
+| 0:24-0:56 | Architecture |
+| 0:56-1:18 | Live overview (holds on 105.3 ms and 77.4 ms) |
+| 1:18-1:41 | Execute in place (holds on 0x6010 FEEA, 26%, cold cache, 95.9%) |
+| 1:41-1:55 | AES-GCM (hold on ciphertext and tag against the reference) |
+| 1:55-2:19 | ECC P-256 (holds on key, signature, valid: yes, valid: no) |
+| 2:19-2:42 | Self-test (labelled time-lapse, recomputed for this pacing; hold on 108 passed) |
+| 2:42-2:53 | Payoff |
+| 2:53-3:06 | Close |
+
+The original 2:07 breakdown, which the picture cues in `film.html` still use as their time base:
+
 | Time | Scene | Picture | Narration |
 |---|---|---|---|
 | 0:00-0:12 | Hook | Generated: circuit traces converge on the AM263Px; the chip lights up | "Every connected device needs one place where its secrets stay secret. On the TI AM263Px, that place is built into the silicon." |

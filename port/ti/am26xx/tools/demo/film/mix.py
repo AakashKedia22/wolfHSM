@@ -8,10 +8,19 @@ DUR = TL["duration"]
 N = int(DUR * SR)
 C = TL["cues"]
 rng = np.random.default_rng(3)
+WP = TL["warp"]
+def W(o):  # old film time -> new time
+    for (n0, o0), (n1, o1) in zip(WP, WP[1:]):
+        if o1 > o0 and o0 <= o <= o1: return n0 + (o - o0) / (o1 - o0) * (n1 - n0)
+    return WP[-1][0]
+def M(n):  # new -> old
+    for (n0, o0), (n1, o1) in zip(WP, WP[1:]):
+        if n <= n1: return o0 + (n - n0) / (n1 - n0) * (o1 - o0) if n1 > n0 else o1
+    return WP[-1][1]
 
 def t_axis(n): return np.arange(n) / SR
-def at(buf, t, sig, gain=1.0):
-    i = int(t * SR)
+def at(buf, t, sig, gain=1.0, new=False):  # t in old film time unless new=True
+    i = int((t if new else W(t)) * SR)
     if i >= len(buf): return
     j = min(len(buf), i + len(sig))
     buf[i:j] += sig[: j - i] * gain
@@ -40,10 +49,10 @@ chords = [
     (79.0, 93.4, [41, 48, 53, 57, 64]),         # Fmaj7 - ECC
     (93.4, 112.0, [43, 50, 55, 58, 62]),        # Gm9 - self-test
     (112.0, 118.8, [46, 53, 57, 62, 65]),       # Bbmaj7 - payoff
-    (118.8, DUR, [38, 50, 57, 62, 66]),         # Dmaj add9 - close (resolution)
+    (118.8, 127.0, [38, 50, 57, 62, 66]),         # Dmaj add9 - close (resolution)
 ]
 for (a, b, notes) in chords:
-    s, e = max(0, a - 1.2), min(DUR, b + 1.3)
+    s, e = max(0, W(a) - 1.2), min(DUR, W(b) + 1.3)
     n = int((e - s) * SR); tt = t_axis(n)
     seg = np.zeros(n)
     for k, m in enumerate(notes):
@@ -58,32 +67,33 @@ for (a, b, notes) in chords:
     trem = 1 + 0.06 * np.sin(2 * np.pi * 0.11 * tt + a)
     seg *= trem * env_adsr(n, 2.2, 2.4)
     music[int(s * SR): int(s * SR) + n] += seg * 0.018
+    a = s  # phase seed only
 
 # hook riser into the title
 n = int(10.5 * SR); tt = t_axis(n)
 riser = np.sin(2 * np.pi * (220 + 660 * (tt / tt[-1]) ** 2) * tt) * (tt / tt[-1]) ** 3 * 0.01
 riser += onepole_lp(rng.standard_normal(n), 2500) * (tt / tt[-1]) ** 4 * 0.05
-at(music, C["title"] - 10.5, riser)
+at(music, W(C["title"]) - 10.5, riser, new=True)
 
 # soft pulse (92 bpm) under the demonstration
 bpm = 92; beat = 60 / bpm
 kick_n = int(0.32 * SR); kt = t_axis(kick_n)
 kick = np.sin(2 * np.pi * (52 + 40 * np.exp(-kt * 30)) * kt) * np.exp(-kt * 11)
-tb = 40.5
-while tb < 111.5:
-    g = 0.11 * min(1, (tb - 40.5) / 4) * min(1, (111.5 - tb) / 3)
-    at(music, tb, kick, g); tb += beat * 2
+k0, k1 = W(40.5), W(111.5); tb = k0
+while tb < k1:
+    g = 0.11 * min(1, (tb - k0) / 4) * min(1, (k1 - tb) / 3)
+    at(music, tb, kick, g, new=True); tb += beat * 2
 
 # bell arpeggio, very quiet, following the chords
 def bell(f, dur=1.4):
     n = int(dur * SR); tt = t_axis(n)
     return (np.sin(2 * np.pi * f * tt) + 0.35 * np.sin(2 * np.pi * f * 2.76 * tt) * np.exp(-tt * 6)) * np.exp(-tt * 3.2)
-step = beat / 2; tb = 41.0; i = 0
-while tb < 111.0:
-    chord = [c for c in chords if c[0] <= tb < c[1]][0][2]
+step = beat / 2; b0, b1 = W(41.0), W(111.0); tb = b0; i = 0
+while tb < b1:
+    chord = [c for c in chords if c[0] <= M(tb) < c[1]][0][2]
     m = sorted(chord)[1:][i % 4] + 12
-    g = 0.012 * min(1, (tb - 41) / 6) * min(1, (111 - tb) / 3)
-    at(music, tb, bell(midi(m)), g); tb += step; i += 1
+    g = 0.012 * min(1, (tb - b0) / 6) * min(1, (b1 - tb) / 3)
+    at(music, tb, bell(midi(m)), g, new=True); tb += step; i += 1
 
 # payoff swell and close resolution
 n = int(7 * SR); tt = t_axis(n)
@@ -98,7 +108,7 @@ wet = np.fft.irfft(np.fft.rfft(music, L) * np.fft.rfft(ir, L), L)[:N]
 music = 0.7 * music + 0.45 * wet
 # global music envelope: in from silence, out at the end
 menv = np.ones(N); tt = t_axis(N)
-menv *= np.clip(tt / 1.5, 0, 1); menv *= np.clip((DUR - tt) / 2.5, 0, 1)
+menv *= np.clip((tt - TL["off"] + 0.3) / 1.5, 0, 1); menv *= np.clip((DUR - tt) / 2.5, 0, 1)
 music *= menv * 1.6
 
 # ------------------------------------------------------------------ sound design
@@ -129,6 +139,17 @@ def deny():
     return onepole_lp(a, 2400) * np.exp(-tt * 5)
 
 W1 = whoosh(); W2 = whoosh(0.7, 400, 4000); IM = impact(); TK = tick(); SH = shimmer(); DN = deny()
+# cold open (new time): hit on every cut, low drone under it, riser into the end card
+CB = TL["cold"]["b"]
+for i, b in enumerate(CB):
+    at(sfx, max(0, b - 0.35), W2, 0.06, new=True) if b > 0 else None
+    at(sfx, b + 0.01, IM, 0.42 if i < 3 else 0.3, new=True)
+    at(sfx, b + 0.03, TK, 0.12, new=True)
+n = int(TL["off"] * SR); tt = t_axis(n)
+drone = sum(np.sin(2 * np.pi * midi(m) * tt + k) / (1 + k) for k, m in enumerate((38, 45, 50))) * env_adsr(n, 0.05, 0.9) * 0.03
+drone *= 1 + 0.4 * np.sin(2 * np.pi * 1.9 * tt)
+at(sfx, 0.0, drone, 1.0, new=True)
+at(sfx, CB[3] + 0.1, SH, 0.06, new=True)
 at(sfx, 1.2, W2, 0.05); at(sfx, 6.0, W2, 0.05)
 at(sfx, C["title"] - 0.75, W1, 0.13); at(sfx, C["title"], IM, 0.5); at(sfx, C["title"] + 0.05, SH, 0.07)
 for tt_ in (15.0, 15.8, C["hsm_in"]) + tuple(C["engines"]) + (C["flash_in"], C["flash_in"] + 1.2, C["host_in"]):
@@ -158,7 +179,7 @@ vo = np.zeros(N)
 for v in TL["vo"]:
     x = read_wav(f"vo/{v['id']}.wav")
     rms = np.sqrt(np.mean(x[np.abs(x) > 0.01] ** 2) + 1e-12)
-    at(vo, v["t"], x * (0.1 / rms))
+    at(vo, v["t"], x * (0.1 / rms), new=True)
 
 # ducking: music and effects dip under the voice
 act = np.convolve(np.abs(vo) > 0.01, np.ones(int(0.05 * SR)) / int(0.05 * SR), mode="same") > 0.02
